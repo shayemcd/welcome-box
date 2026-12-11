@@ -1,0 +1,9 @@
+"test","n_box","n_control","SD","MDE_d","MDE_units"
+"H1: Survey 1 miles (N = 236)",137,99,80.8,0.37,30
+"H1: Survey 1 share (pts)",137,99,33.9,0.37,12.6
+"H1: follow-up mean miles, observed follow-up",56,40,108.1,0.59,63.3
+"H2: difference in change, miles, complete pairs",55,39,98.4,0.59,58.3
+"H2: difference in change, share, complete pairs",55,39,26.6,0.59,15.8
+"S1 vs S6: change in miles, complete pairs",36,26,127.2,0.73,93.2
+"Exploratory: NC-county movers, S1 miles",54,38,80.8,0.6,48.5
+"Exploratory: walkable, S1 share (pts)",31,11,33.9,1.01,34.2

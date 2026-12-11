@@ -1,0 +1,196 @@
+Survey 1: N = 258 | with miles = 247 | outlier-excluded = 236 
+Arm n (excluded sample): control 99 box 137 
+
+Omnibus condition x origin on milesdriven_alone : F = 2.73  p = 0.0674 
+Omnibus condition x origin on percentalonedrives_1 : F = 0.574  p = 0.5641 
+Omnibus condition x origin on milesdriven : F = 2.777  p = 0.0643 
+Omnibus condition x wk on milesdriven_alone : F = 0.883  p = 0.4151 
+Omnibus condition x wk on percentalonedrives_1 : F = 3.434  p = 0.034 
+Interaction (NC county vs same county), milesdriven_alone : b = -51.57  CI [ -99.8 , -3.4 ] p = 0.0362 
+Interaction (NC county vs same county), milesdriven : b = -57.42  CI [ -117.4 , 2.5 ] p = 0.0605 
+
+Follow-up respondents: 104 | arms: control 43 box 61 
+
+Outlier-excluded follow-up respondents (>=349 records dropped): 89 
+Omnibus 3-way (time x condition x origin ) on mean_absolute : F = 0.226  p = 0.7984 
+Omnibus 3-way (time x condition x origin ) on mean_percent : F = 0.668  p = 0.5151 
+Omnibus 3-way (time x condition x wk ) on mean_absolute : F = 0.45  p = 0.6387 
+Omnibus 3-way (time x condition x wk ) on mean_percent : F = 0.398  p = 0.6728 
+
+Condition x time x origin coefficients (Wald 95% CI), miles:
+                                                                   Estimate
+time_prefollow-up:conditionbox:originAnother North Carolina county  -32.891
+time_prefollow-up:conditionbox:originOut of state                   -15.159
+                                                                   Std. Error
+time_prefollow-up:conditionbox:originAnother North Carolina county     49.156
+time_prefollow-up:conditionbox:originOut of state                      54.134
+                                                                   Pr(>|t|)
+time_prefollow-up:conditionbox:originAnother North Carolina county    0.505
+time_prefollow-up:conditionbox:originOut of state                     0.780
+                                                                      2.5 %
+time_prefollow-up:conditionbox:originAnother North Carolina county -129.234
+time_prefollow-up:conditionbox:originOut of state                  -121.261
+                                                                   97.5 %
+time_prefollow-up:conditionbox:originAnother North Carolina county 63.453
+time_prefollow-up:conditionbox:originOut of state                  90.942
+
+================ SELECTION INTO SURVEY 1 ================
+Response by arm:
+         
+            0   1
+  box     503 147
+  control 549 111
+
+	2-sample test for equality of proportions with continuity correction
+
+data:  table(fr$condition, fr$resp)[, 2:1]
+X-squared = 6.597, df = 1, p-value = 0.01021
+alternative hypothesis: two.sided
+95 percent confidence interval:
+ 0.01345055 0.10249350
+sample estimates:
+   prop 1    prop 2 
+0.2261538 0.1681818 
+
+
+Randomization balance (all 1,310): LR test of arm on frame covariates
+Analysis of Deviance Table
+
+Model 1: box ~ 1
+Model 2: box ~ area + addr + mfu + month + nc_prior + hv + hv_miss + dist + 
+    dist_miss + axle
+  Resid. Df Resid. Dev Df Deviance Pr(>Chi)   
+1      1309     1816.0                        
+2      1297     1786.9 12   29.058 0.003863 **
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+Balance among Survey 1 respondents (frame covariates): LR test of arm
+Analysis of Deviance Table
+
+Model 1: box ~ 1
+Model 2: box ~ area + addr + mfu + month + nc_prior + hv + hv_miss + dist + 
+    dist_miss + axle
+  Resid. Df Resid. Dev Df Deviance Pr(>Chi)
+1       257     352.62                     
+2       245     337.18 12    15.44   0.2182
+                          var SMD_all SMD_respondents
+1                     Raleigh  0.0160           0.061
+2               Orange County -0.0272          -0.033
+3                    Carrboro  0.0153          -0.043
+4           Multi-family unit  0.0160           0.084
+5         Prior address in NC -0.0094           0.131
+6  Prior address out of state  0.0496          -0.053
+7         Prior state unknown -0.0223          -0.088
+8           Home value (100k) -0.0380          -0.105
+9           Log move distance  0.0402          -0.064
+10            Data Axle match -0.0092          -0.014
+
+Differential response: does the arm effect on response vary by frame subgroup? (LR test of interaction)
+area : p = 0.884 
+nc_prior : p = 0.371 
+mfu : p = 0.572 
+
+Response rate by arm x prior address (frame):
+      nc_prior condition   n responded rate_pct
+1           NC       box 203        50     24.6
+2           NC   control 209        31     14.8
+3 out of state       box  75        16     21.3
+4 out of state   control  66        14     21.2
+5      unknown       box 372        81     21.8
+6      unknown   control 385        66     17.1
+
+Response rate by arm x area:
+      area condition   n responded rate_pct
+1 Carrboro       box  66        19     28.8
+2 Carrboro   control  64        16     25.0
+3       OC       box 185        48     25.9
+4       OC   control 196        38     19.4
+5  Raleigh       box 399        80     20.1
+6  Raleigh   control 400        57     14.3
+
+Self-reported covariates among Survey 1 respondents (outlier-excluded sample), box vs control:
+Move origin x arm: chi-sq p = 0.968 
+Walkability x arm: Fisher p = 0.0489 
+Days since move-in: t-test p = 0.54 
+Age: t-test p = 0.496 
+                                        
+                                         control  box
+  Another address within the same county    35.4 35.8
+  Another North Carolina county             38.4 39.4
+  Out of state                              26.3 24.8
+                    
+                     control  box
+  Very Car-Dependent    53.5 51.1
+  Car-Dependent         35.4 26.3
+  Walkable              11.1 22.6
+
+IPW weight summary (respondents):
+   Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
+  1.860   3.618   4.768   5.072   6.147  14.048 
+
+IPW H1 (miles): b = -12.56  CI [ -35.8 , 10.6 ] p = 0.287 
+IPW box-control by origin (miles):
+origin = Another address within the same county:
+ contrast      estimate   SE  df lower.CL upper.CL t.ratio p.value
+ box - control     7.18 18.2 227    -28.6    42.95   0.396  0.6928
+
+origin = Another North Carolina county:
+ contrast      estimate   SE  df lower.CL upper.CL t.ratio p.value
+ box - control   -44.95 20.7 227    -85.8    -4.15  -2.171  0.0310
+
+origin = Out of state:
+ contrast      estimate   SE  df lower.CL upper.CL t.ratio p.value
+ box - control     9.47 19.2 227    -28.4    47.35   0.492  0.6229
+
+Results are averaged over the levels of: area 
+Confidence level used: 0.95 
+IPW box-control by walkability (share):
+wk = Very Car-Dependent:
+ contrast      estimate    SE  df lower.CL upper.CL t.ratio p.value
+ box - control    -5.67  6.19 227   -17.86     6.52  -0.917  0.3603
+
+wk = Car-Dependent:
+ contrast      estimate    SE  df lower.CL upper.CL t.ratio p.value
+ box - control     7.56  8.48 227    -9.14    24.26   0.892  0.3734
+
+wk = Walkable:
+ contrast      estimate    SE  df lower.CL upper.CL t.ratio p.value
+ box - control   -29.89 10.18 227   -49.96    -9.83  -2.936  0.0037
+
+Results are averaged over the levels of: area 
+Confidence level used: 0.95 
+
+Lee bounds are not reported: outcome-dependent exclusion and an estimated response rate require a separately justified selection estimand and inference.
+
+================ ADDITIONAL SENSITIVITY ANALYSES ================
+                                                  analysis   n   estimate
+                     Follow-up: no survey-count adjustment 104 -21.549578
+ Original data: same respondents as outlier-excluded model  89   1.939914
+           Survey 1 to 6: paired change, adjusted for area  62 -21.087474
+     ci_lo    ci_hi         p
+ -61.79185 18.69269 0.2904891
+ -27.36600 31.24583 0.8956279
+ -87.95301 45.77806 0.5303347
+
+================ SENSITIVITY POWER (80%, two-sided alpha = .05) ================
+                                            test n_box n_control    SD MDE_d
+                    H1: Survey 1 miles (N = 236)   137        99  80.8  0.37
+                        H1: Survey 1 share (pts)   137        99  33.9  0.37
+    H1: follow-up mean miles, observed follow-up    56        40 108.1  0.59
+ H2: difference in change, miles, complete pairs    55        39  98.4  0.59
+ H2: difference in change, share, complete pairs    55        39  26.6  0.59
+       S1 vs S6: change in miles, complete pairs    36        26 127.2  0.73
+         Exploratory: NC-county movers, S1 miles    54        38  80.8  0.60
+           Exploratory: walkable, S1 share (pts)    31        11  33.9  1.01
+ MDE_units
+      30.0
+      12.6
+      63.3
+      58.3
+      15.8
+      93.2
+      48.5
+      34.2
+
+Observed H1 estimates, for reference, are in 4.results_estimates.csv

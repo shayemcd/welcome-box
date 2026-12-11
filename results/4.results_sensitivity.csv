@@ -1,0 +1,4 @@
+"analysis","n","estimate","ci_lo","ci_hi","p"
+"Follow-up: no survey-count adjustment",104,-21.5495776184474,-61.7918454000909,18.692690163196,0.290489070972045
+"Original data: same respondents as outlier-excluded model",89,1.93991437389764,-27.366004354837,31.2458331026322,0.895627931289468
+"Survey 1 to 6: paired change, adjusted for area",62,-21.0874743745178,-87.9530092561333,45.7780605070978,0.530334734240143

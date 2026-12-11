@@ -1,0 +1,3542 @@
+---
+title: "Fresh Starts Effect"
+author: "Nina Bartmann"
+output:
+  html_document:
+    toc: yes
+    toc_depth: 3
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(warning = FALSE, message = FALSE, error = FALSE, fig.width = 14, fig.height = 8)
+```
+
+```{r}  
+# Setting up ====
+```
+
+```{r}
+here::i_am("scripts/2.survey1_and_6_analysis_nina.Rmd")
+```
+
+## Manuscript-aligned estimates
+
+The tables below use the saved output from
+`scripts/4.ci_effectsizes_selection_power.R`. Estimates and 95% confidence
+intervals are box minus postcard. Survey 1 subgroup p-values are unadjusted;
+Holm and BH columns use the 12-contrast Survey 1 family. The original
+exploratory output below uses its own contrast direction and may show standard
+errors rather than confidence intervals.
+
+```{r manuscript-survey1, echo=FALSE}
+manuscript_results <- read.csv(here::here("results", "4.results_estimates.csv"))
+survey1_results <- subset(manuscript_results, family %in% c("H1", "S1 subgroup", "Selection"))
+knitr::kable(
+  survey1_results[, c("family", "analysis", "label", "n", "est", "ci_lo", "ci_hi", "p", "p_holm", "p_fdr")],
+  digits = 3, caption = "Survey 1 and selection sensitivity: estimates and 95% CIs"
+)
+```
+
+```{r manuscript-survey1-power, echo=FALSE}
+power_results <- read.csv(here::here("results", "4.results_power.csv"))
+knitr::kable(power_results,
+  digits = 2,
+  caption = "Illustrative unadjusted 80% sensitivity calculations"
+)
+```
+
+
+# Setting up
+
+## Note
+
+This file explores the Fresh Starts Project, which sent new movers to three
+cities in NC either a welcome box or a control postcard. We are looking
+at people's driving habits across six surveys. 
+
+## Source general-tools script
+
+Source general-tools script that loads packages and defines functions and constants:
+
+```{r}
+library(tidyverse)
+library(easystats)
+library(readxl)
+library(lme4)
+library(lmerTest)
+library(ggthemes)
+library(emmeans)
+library(modelr)
+library(psych)
+library(qualtRics)
+library(data.table)
+library(lubridate)
+library(ggsignif)
+library(patchwork)
+
+# Make x-axis labels readable on every plot
+theme_apa <- function(base_size = 18) {
+  ggplot2::theme_classic(base_size = base_size, base_family = "sans") +
+    theme(
+      plot.title = element_text(size = 22, hjust = 0),
+      plot.caption = element_text(size = 15, hjust = 0),
+      plot.title.position = "plot", plot.caption.position = "plot",
+      axis.title = element_text(size = base_size + 2),
+      axis.text = element_text(size = base_size, color = "black"),
+      axis.text.x = element_text(angle = 0, hjust = 0.5),
+      legend.title = element_text(size = base_size),
+      legend.text = element_text(size = base_size - 1),
+      strip.text = element_text(size = base_size),
+      strip.background = element_blank()
+    )
+}
+theme_set(theme_apa())
+
+# Wrap long x-axis labels on every plot that uses a text (discrete) x-axis
+scale_x_discrete <- function(..., labels = function(x) stringr::str_wrap(x, width = 18)) {
+  ggplot2::scale_x_discrete(..., labels = labels)
+}
+```
+
+
+## Constants
+
+
+```{r}
+COMPILE_MODE <- 0.8
+DATA_FOLDER <- here::here("data", "raw-unhashed")
+RDATA <- here::here("data", "hashed", "survey1_and_6_analysis.RData")
+if (COMPILE_MODE > .9) stop("Rebuilding from raw data is not configured for the hashed output directory.")
+
+# Setting CAH color palatte
+cahDarkBlue <- "#00607A"
+cahMedBlue <- "#0089AA"
+cahLightBlue <- "#7CD1E8"
+cahGrey <- "#B4B4B3"
+cahOrange <- "#ff6600"
+cahLightOrange <- "#FFBC84"
+cahMedOrange <- "#FF9954"
+cahDarkOrange <- "#E25B00"
+```
+
+
+
+```{r}
+# Data Loading & Merging ====
+```
+
+
+
+```{r}
+if (COMPILE_MODE > .9) {
+  # _Load Demographics ====
+  load(file.path(DATA_FOLDER, "demographics.RData"), envir = globalenv())
+  # 1310 observations x 39
+
+  # _Load Survey 1 ====
+  df1 <- read_csv(file.path(DATA_FOLDER, "raw", "Fresh_Starts_IntakeS1_October_12_2022_anonymous.csv"))
+  colnames(df1) <- tolower(colnames(df1)) # 385 x 168
+
+  # Study was launched July 12
+  df1 <- df1 %>% dplyr::filter(startdate >= "2022-07-12") # 353
+  df1 <- df1 %>% dplyr::filter(!is.na(emailaddress)) # 298
+  df1 <- df1[!(df1$emailaddress == "7e4e58b3f758997cf14aeb5208405621" |
+    df1$emailaddress == "1aedb8d9dc4751e229a335e371db8058"), ] # 293; test email addresses
+
+  # Remove duplicate responses
+  df1$emailaddress <- tolower(df1$emailaddress)
+  df1 <- df1 %>%
+    group_by(emailaddress) %>%
+    dplyr::mutate(duplicate = length(emailaddress))
+
+  # Remove newest response
+  df1 <- df1[!(df1$emailaddress == "16dc7ae6e797adc36c2f8d01505fd174" &
+    df1$progress == 28), ] # 292
+  # (their old & new response were on the same date; keeping new because it's complete)
+  df1 <- df1[!(df1$emailaddress == "3ff8bdbaf0a3184533f0bfbe6284f27d" &
+    df1$progress == 28), ] # 291
+  # (their old & new response were two days apart; keeping new because it's complete)
+  df1 <- df1[!(df1$emailaddress == "752da86ea0409ce74348571d58d13b6a" &
+    df1$progress == 67), ] # 290
+  # (their old & new response were on the same date; keeping new because it's complete)
+
+  df1 <- df1 %>%
+    group_by(emailaddress) %>%
+    dplyr::mutate(duplicate = length(emailaddress))
+
+  df1 <- df1 %>%
+    dplyr::group_by(emailaddress) %>%
+    dplyr::filter(startdate == min(startdate)) # 276
+
+  # Duplicate responses identified in the master spreadsheet
+  df1 <- df1[!(df1$emailaddress == "c56e08d3ce26fa82765eed96e71755fe"), ] # 275
+  df1 <- df1[!(df1$emailaddress == "ab5e133172da6a019ab913c402b50f33"), ] # 274
+  df1 <- df1[!(df1$emailaddress == "4579579d36619283fb39ad49e72df9b6"), ] # 273
+  df1 <- df1[!(df1$emailaddress == "c74b020e6dd5ef3b37f0c388defa9bf1"), ] # 272
+  df1 <- df1[!(df1$emailaddress == "14eda4714575f3a721377e064e66bbd2"), ] # 271
+  df1 <- df1[!(df1$emailaddress == "pe32bec7a84840ee592e2ee7ca6f412a5"), ] # 270
+  df1 <- df1[!(df1$emailaddress == "3ff745a126c19ae04378289d34d6eb4f"), ] # 269
+
+  # Date
+  df1$move_in_date2 <- as.Date(df1$move_in_date, format = "%m/%d/%Y")
+  df1$move_in_date2[df1$move_in_date == "06-22-2022"] <- "2022-06-22"
+  df1$move_in_date2[df1$move_in_date == "02.01.2022"] <- "2022-02-01"
+  df1$move_in_date <- df1$move_in_date2
+  df1 <- df1[, 1:171]
+
+  # Other:
+  df1 <- df1 %>% dplyr::rename(area_survey = city)
+  df1 <- df1 %>% dplyr::rename(condition_survey = condition)
+
+  df_demogr$email <- tolower(df_demogr$email)
+  df1 <- df1 %>% dplyr::select(-(c(id, id_3, email))) # 269x168
+  df1 <- df1 %>% dplyr::rename(email = emailaddress)
+
+  df1$email[df1$email == "73b19ed9f5676ac6415c8f64f8651049"] <- "8dd4b9eb32eb1469ebbddfda7a15cb4c" # fixing an email address
+
+  # Create new variable
+  df1$milesdriven_alone <- (df1$percentalonedrives_1 / 100) * df1$milesdriven # 269x169
+
+  df1$startdate_help <- df1$startdate - 86400
+  df1$day_of_wk_response <- lubridate::wday(df1$startdate, label = T, abbr = F)
+  df1$previous_day_of_wk_response <- lubridate::wday(df1$startdate_help, label = T, abbr = F)
+  df1 <- df1[, c(1:163, 165:169, 171:172)] # 269x170
+
+  df1$days_since_movein_s1 <- as.Date(df1$startdate) - df1$move_in_date
+  df1$move_in_date[df1$responseid == "R_2wdzECv6TIRC4V2"] <- "2022-01-11"
+  df1$move_in_date[df1$responseid == "R_1IQwafkBCNhbhrU"] <- "2022-04-24"
+  df1$days_since_movein_s1 <- as.Date(df1$startdate) - df1$move_in_date # 269x171
+
+  # Ethnicity
+  df1 <- df1 %>% mutate(
+    ethnicity_1 = if_else(is.na(ethnicity_1), 0, 1),
+    ethnicity_2 = if_else(is.na(ethnicity_2), 0, 1),
+    ethnicity_3 = if_else(is.na(ethnicity_3), 0, 1),
+    ethnicity_4 = if_else(is.na(ethnicity_4), 0, 1),
+    ethnicity_5 = if_else(is.na(ethnicity_5), 0, 1),
+    ethnicity_6 = if_else(is.na(ethnicity_6), 0, 1),
+    ethnicity_7 = if_else(is.na(ethnicity_7), 0, 1),
+    ethnicity_8 = if_else(is.na(ethnicity_8), 0, 1)
+  )
+
+  df1$ethnicity_sum <- rowSums(df1[, 144:151], na.rm = T)
+  df1$ethnicity <- "Multiracial" # Mixed, Multiracial
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_1 == 1] <- "White"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_2 == 1] <- "Black"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_3 == 1] <- "Other"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_4 == 1] <- "Asian"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_5 == 1] <- "Other"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_7 == 1] <- "Hispanic"
+  df1$ethnicity[df1$ethnicity_sum == 1 & df1$ethnicity_8 == 1] <- "Other"
+  # Other includes 1 person who identified as Native
+  df1$ethnicity[df1$ethnicity_sum == 0] <- NA
+
+  df1$ethnicity <- as.factor(df1$ethnicity)
+  df1$ethnicity <- relevel(df1$ethnicity, "White")
+
+  df1 <- df1[, c(1:143, 153:171, 173)] # 269x163
+
+  # _Load Survey 6 ====
+  df6 <- read_survey(file.path(DATA_FOLDER, "raw", "Fresh_Starts_Pulse_S6_January_4_2023_anonymous.csv"))
+  colnames(df6) <- tolower(colnames(df6)) # 43 x 131
+
+  # Study was launched July 12
+  df6 <- df6 %>% dplyr::filter(startdate >= "2022-07-12") # 41
+
+  # Remove duplicate responses
+  df6$email <- tolower(df6$email)
+  df6 <- df6 %>%
+    dplyr::group_by(email) %>%
+    dplyr::filter(startdate == min(startdate)) # 41
+
+  # Other:
+  df6 <- df6 %>% dplyr::rename(area_survey = city)
+  df6 <- df6 %>% dplyr::rename(condition_survey = condition)
+
+  # Create new variable
+  df6$milesdriven_alone <- (df6$percentalonedrives_1 / 100) * df6$milesdriven # 41 x 135
+
+  df6$startdate_help <- df6$startdate - 86400
+  df6$day_of_wk_response <- lubridate::wday(df6$startdate, label = T, abbr = F)
+  df6$previous_day_of_wk_response <- lubridate::wday(df6$startdate_help, label = T, abbr = F)
+  df6 <- df6[, c(1:135, 137:138)] # 41 x 137
+
+  # __Load Survey 6 Hangtag ====
+  df6_hang <- read_survey(file.path(DATA_FOLDER, "raw", "Fresh_Starts_Pulse_S6_Hangtag_January_4_2023_anonymous.csv"))
+  colnames(df6_hang) <- tolower(colnames(df6_hang)) # 45 x 126
+
+  # Study was launched July 12
+  df6_hang <- df6_hang %>% dplyr::filter(startdate >= "2022-07-12") # 45
+
+  # Remove duplicate responses
+  df6_hang$email <- df6_hang$recipientemail # 45 x 130
+  df6_hang$email <- tolower(df6_hang$email)
+  df6_hang <- df6_hang %>%
+    dplyr::group_by(email) %>%
+    dplyr::filter(startdate == min(startdate)) # 44
+
+  # Other:
+  df6_hang <- df6_hang %>% dplyr::rename(area_survey = city)
+  df6_hang <- df6_hang %>% dplyr::rename(condition_survey = condition)
+
+  # Create new variable
+  df6_hang$milesdriven_alone <- (df6_hang$percentalonedrives_1 / 100) * df6_hang$milesdriven # 44 x 131
+
+  df6_hang$startdate_help <- df6_hang$startdate - 86400
+  df6_hang$day_of_wk_response <- lubridate::wday(df6_hang$startdate, label = T, abbr = F)
+  df6_hang$previous_day_of_wk_response <- lubridate::wday(df6_hang$startdate_help, label = T, abbr = F)
+  df6_hang <- df6_hang[, c(1:131, 133:134)] # 44 x 133
+
+
+  setdiff(colnames(df6), colnames(df6_hang))
+  df6_hang$welcomeboxraleigh <- NA
+  df6_hang$welcomeboxcarrboro <- NA
+  df6_hang$welcomeboxoc <- NA
+  df6_hang$externaldatareference <- NA # 44 observations x 137
+  setdiff(colnames(df6_hang), colnames(df6))
+
+  # __Merge Survey 6 & Survey 6 Hangtag ====
+
+  df6_combined <- bind_rows(df6, df6_hang) # 85 x 137
+
+  # Remove duplicate responses
+  df6_combined <- df6_combined %>%
+    dplyr::group_by(email) %>%
+    dplyr::filter(startdate == min(startdate)) # 68
+
+  # _Merge Survey 1 & Survey 6 ====
+
+  # setdiff(colnames(df1), colnames(df6_combined)) #48 extra columns
+  # setdiff(colnames(df6_combined), colnames(df1)) #15 extra columns
+
+  df1$`tripdetails#3_1_1` <- as.numeric(df1$`tripdetails#3_1_1`)
+
+  # df_1_6 <- bind_rows(df1, df6_combined) #298 x 185 rows
+
+  # _Merge Demographics & Survey 1 & Survey 6 ====
+
+  df_1 <- left_join(df_demogr, df1, by = "email") # 1310 x 205
+  setdiff(df1$email, df_demogr$email)
+  # People who responded to survey but cannot be matched with demographics (11)
+
+  setdiff(df6_combined$email, df_demogr$email)
+  # People who responded to survey 6 but cannot be matched with demographics (1)
+  df6_combined <- df6_combined %>% dplyr::filter(email %in% df_1$email) # 67 x 137
+  df_6 <- left_join(df_demogr, df6_combined, by = "email") # 1310 x 179
+
+  setdiff(colnames(df_1), colnames(df_6))
+  setdiff(colnames(df_6), colnames(df_1))
+  df <- bind_rows(df_1, df_6) # 2620 x 220
+
+  # New variables:
+  df <- df %>% mutate(response_s1 = if_else(survey == 1, 1, 0))
+  df$response_s1[is.na(df$response_s1)] <- 0
+
+  df <- df %>% mutate(response_s2 = if_else(survey == 6, 1, 0))
+  df$response_s2[is.na(df$response_s2)] <- 0 # 2620 x 221
+
+  # _Load Walkability Score & merge w/ Demographics & Survey 1 & Survey 6 ====
+  walkability <- read_csv(file.path(DATA_FOLDER, "Supplemental data", "walkability_scores_anonymous"))
+  walkability <- walkability[, c(1, 3:5)]
+  colnames(walkability) <- c(
+    "name", "walkability_score", "transit_score",
+    "bike_score"
+  )
+
+  df <- left_join(df, walkability) # 2620 x 224
+
+  df <- df %>%
+    mutate(
+      walkability_score_bucket = case_when(
+        walkability_score > 89 ~ "Walker's Paradise",
+        walkability_score > 69 ~ "Very Walkable",
+        walkability_score > 49 ~ "Somewhat Walkable",
+        walkability_score > 24 ~ "Car-Dependent",
+        TRUE ~ "Very Car-Dependent"
+      ),
+      walkability_score_bucket = factor(walkability_score_bucket,
+        levels = c(
+          "Very Car-Dependent", "Car-Dependent",
+          "Somewhat Walkable", "Very Walkable",
+          "Walker's Paradise"
+        )
+      ),
+      transit_score_bucket = case_when(
+        transit_score > 89 ~ "Rider's Paradise",
+        transit_score > 69 ~ "Excellent Transit",
+        transit_score > 49 ~ "Good Transit",
+        transit_score > 24 ~ "Some Transit",
+        TRUE ~ "Minimal Transit"
+      ),
+      transit_score_bucket = factor(transit_score_bucket,
+        levels = c(
+          "Minimal Transit", "Some Transit",
+          "Good Transit", "Excellent Transit",
+          "Rider's Paradise"
+        )
+      ),
+      bike_score_bucket = case_when(
+        bike_score > 89 ~ "Biker's Paradise",
+        bike_score > 69 ~ "Very Bikeable",
+        bike_score > 49 ~ "Bikeable",
+        TRUE ~ "Somewhat Bikeable"
+      ),
+      bike_score_bucket = factor(bike_score_bucket,
+        levels = c(
+          "Somewhat Bikeable", "Bikeable",
+          "Very Bikeable", "Biker's Paradise"
+        )
+      )
+    )
+  df$bike_score_bucket[is.na(df$bike_score)] <- NA
+  df$walkability_score_bucket[is.na(df$walkability_score)] <- NA
+  df$transit_score_bucket[is.na(df$transit_score)] <- NA
+
+  # 2620 x 227
+
+  # __Final cleaning ====
+
+  df$household_numeric <- df$household
+  df$household_numeric[df$household == "6 or more"] <- "6"
+  df$household_numeric <- as.numeric(df$household_numeric)
+  # 2620 x 228
+
+  df1 <- df %>% filter(survey == 1)
+  df6_combined <- df %>% filter(survey == 6)
+
+  # _Trip details ====
+
+  tripdetail1 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_1`, `tripdetails#2_1`, `tripdetails#3_1_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail2 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_2`, `tripdetails#2_2`, `tripdetails#3_2_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail3 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_3`, `tripdetails#2_3`, `tripdetails#3_3_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail4 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_4`, `tripdetails#2_4`, `tripdetails#3_4_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail5 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_5`, `tripdetails#2_5`, `tripdetails#3_5_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail6 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_6`, `tripdetails#2_6`, `tripdetails#3_6_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail7 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_7`, `tripdetails#2_7`, `tripdetails#3_7_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail8 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_8`, `tripdetails#2_8`, `tripdetails#3_8_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail9 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_9`, `tripdetails#2_9`, `tripdetails#3_9_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail10 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`tripdetails#1_10`, `tripdetails#2_10`, `tripdetails#3_10_1`, id, tripcount, previous_day_of_wk_response, condition))
+
+  tripdetail11 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_1`, `morethan10#2_1`, `morethan10#3_1_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail12 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_2`, `morethan10#2_2`, `morethan10#3_2_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail13 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_3`, `morethan10#2_3`, `morethan10#3_3_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail14 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_4`, `morethan10#2_4`, `morethan10#3_4_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail15 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_5`, `morethan10#2_5`, `morethan10#3_5_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail16 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_6`, `morethan10#2_6`, `morethan10#3_6_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail17 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_7`, `morethan10#2_7`, `morethan10#3_7_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail18 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_8`, `morethan10#2_8`, `morethan10#3_8_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail19 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_9`, `morethan10#2_9`, `morethan10#3_9_1`, id, tripcount, previous_day_of_wk_response, condition))
+  tripdetail20 <- df %>%
+    filter(survey == 1) %>%
+    dplyr::select(c(`morethan10#1_10`, `morethan10#2_10`, `morethan10#3_10_1`, id, tripcount, previous_day_of_wk_response, condition))
+
+
+  colnames(tripdetail2) <- colnames(tripdetail1)
+  colnames(tripdetail3) <- colnames(tripdetail1)
+  colnames(tripdetail4) <- colnames(tripdetail1)
+  colnames(tripdetail5) <- colnames(tripdetail1)
+  colnames(tripdetail6) <- colnames(tripdetail1)
+  colnames(tripdetail7) <- colnames(tripdetail1)
+  colnames(tripdetail8) <- colnames(tripdetail1)
+  colnames(tripdetail9) <- colnames(tripdetail1)
+  colnames(tripdetail10) <- colnames(tripdetail1)
+  colnames(tripdetail11) <- colnames(tripdetail1)
+  colnames(tripdetail12) <- colnames(tripdetail1)
+  colnames(tripdetail13) <- colnames(tripdetail1)
+  colnames(tripdetail14) <- colnames(tripdetail1)
+  colnames(tripdetail15) <- colnames(tripdetail1)
+  colnames(tripdetail16) <- colnames(tripdetail1)
+  colnames(tripdetail17) <- colnames(tripdetail1)
+  colnames(tripdetail18) <- colnames(tripdetail1)
+  colnames(tripdetail19) <- colnames(tripdetail1)
+  colnames(tripdetail20) <- colnames(tripdetail1)
+
+  tripdetail1$`tripdetails#3_1_1` <- as.numeric(tripdetail1$`tripdetails#3_1_1`)
+
+  trip_details <- rbind(
+    tripdetail1, tripdetail2, tripdetail3, tripdetail4, tripdetail5,
+    tripdetail6, tripdetail7, tripdetail8, tripdetail9, tripdetail10,
+    tripdetail11, tripdetail12, tripdetail13, tripdetail14,
+    tripdetail15, tripdetail16, tripdetail17, tripdetail18,
+    tripdetail19, tripdetail20
+  )
+
+  trip_details$count_na <- rowSums(is.na(trip_details))
+  trip_details <- trip_details %>% filter(count_na != 3) # 634 x 8
+
+  # Write file:
+  if (COMPILE_MODE == 1) {
+    save(df_demogr,
+      df1, df6_combined, df,
+      trip_details,
+      file = RDATA
+    )
+    # df_demogr = Final demographics w/ CAH Master sheet & Data Axle data  1310 x 39
+    # df1 = Survey 1  258x220
+    # df6_combined = Surveys 6  67x220
+    # df = Demographics + Survey 1 + Surveys 6 + Walkability #2620 x 220
+    # trip_details = long format #634 x 8
+  }
+} else {
+  load(RDATA, envir = globalenv())
+  # Convert hashed columns to plain text so bind_rows() works (added for newer dplyr)
+  for (nm in ls(globalenv())) {
+    obj <- get(nm, envir = globalenv())
+    if (is.data.frame(obj)) {
+      obj[] <- lapply(obj, function(x) if (inherits(x, "hash")) as.character(x) else x)
+      assign(nm, obj, envir = globalenv())
+    }
+  }
+}
+```
+
+
+
+```{r}
+# SURVEY 1 ANALYSIS ====
+
+# _Response rate by arm ====
+# Contacted = everyone in the demographics/Data Axle file; responded = Survey 1 records
+contacted <- table(df_demogr$condition)
+responded <- df %>%
+  filter(survey == 1) %>%
+  {
+    table(.$condition)
+  }
+contacted
+responded
+prop.test(
+  x = as.numeric(responded[c("box", "control")]),
+  n = as.numeric(contacted[c("box", "control")])
+)
+# _Demographics ====
+# __Geography ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  {
+    table(.$area_survey)
+  }
+df %>%
+  filter(survey == 1) %>%
+  {
+    table(.$condition_survey)
+  }
+df %>%
+  filter(survey == 1) %>%
+  {
+    table(.$condition)
+  }
+
+# slight mismatch between condition and condition_survey as one person has condition (control) and condition-survey (box). Made decision to go ahead with only condition (control)
+df %>%
+  filter(survey == 1) %>%
+  count(area) %>%
+  mutate(perc = n / sum(n)) %>%
+  ggplot(., aes(area, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent", title = "Number of responses by area")
+
+df %>%
+  filter(survey == 1) %>%
+  group_by(area) %>%
+  count(condition) %>%
+  group_by(area) %>%
+  mutate(total = sum(n)) %>%
+  mutate(perc = n / total) %>%
+  ggplot(., aes(area, perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent") +
+  scale_fill_manual(values = c(cahMedBlue, cahMedOrange))
+```
+
+
+
+```{r}
+# __Demographics ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  {
+    prop.table(table(.$gender, useNA = "always"))
+  }
+summary(df1$age)
+df %>%
+  filter(survey == 1) %>%
+  {
+    prop.table(table(.$ethnicity, useNA = "always"))
+  }
+df %>%
+  filter(survey == 1) %>%
+  {
+    prop.table(table(.$edu, useNA = "always"))
+  }
+summary(df1$household_numeric)
+
+table(df1$income, useNA = "always")
+prop.table(table(df1$income))
+```
+
+
+
+```{r}
+# __About the move ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  count(live_at_address) %>%
+  mutate(perc = n / sum(n)) %>%
+  ggplot(., aes(live_at_address, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent", title = "How long have you lived at your current address?")
+
+df %>%
+  filter(survey == 1) %>%
+  count(move_from) %>%
+  mutate(perc = n / sum(n)) %>%
+  ggplot(., aes(move_from, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent", title = "Where did you move from?")
+```
+
+
+
+```{r}
+# _Transportation behavior before the move ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  summarise(
+    walking = sum(!is.na(transport_before_1)),
+    biking = sum(!is.na(transport_before_2)),
+    driving_alone = sum(!is.na(transport_before_3)),
+    carpooling_w_hh = sum(!is.na(transport_before_4)),
+    carpooling = sum(!is.na(transport_before_4)),
+    bus = sum(!is.na(transport_before_6)),
+    train = sum(!is.na(transport_before_7)),
+    rideshare = sum(!is.na(transport_before_8)),
+    e_scooter = sum(!is.na(transport_before_9)),
+    other = sum(!is.na(transport_before_10))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  mutate(total = 258, perc = frequency / total) %>%
+  ggplot(., aes(reorder(mode_transportation, -perc), perc)) +
+  geom_bar(stat = "identity", fill = c(cahDarkBlue, cahDarkBlue, cahDarkOrange, rep(cahDarkBlue, 7))) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    x = "", y = "Proportion of people", title = "Which modes of transportation did you use most often from your previous address?",
+    caption = "Select all that apply"
+  )
+```
+
+
+
+```{r}
+# _Yesterday's one-way trips ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  summarise(
+    mean_nr_trip_pp = mean(tripcount),
+    median_nr_trip_pp = median(tripcount, ),
+    nr_people = length(tripcount)
+  )
+
+
+df %>%
+  filter(survey == 1) %>%
+  filter(tripcount < 50) %>%
+  count(tripcount) %>%
+  mutate(perc = n / sum(n)) %>%
+  ggplot(., aes(tripcount, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent", title = "How many one-way trips did you take yesterday?")
+```
+
+
+
+```{r}
+# __Purpose & Transportation mode ====
+# ___Purpose of yesterday's trips ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(
+    `tripdetails#1_1`:`tripdetails#1_10`,
+    `morethan10#1_1`:`morethan10#1_10`
+  )) %>%
+  as.matrix(.) %>%
+  matrix(., ncol = 1) %>%
+  as.data.frame(.) %>%
+  dplyr::rename(trip_purpose = V1) %>%
+  count(trip_purpose) %>%
+  mutate(total = sum(n)) %>%
+  filter(!is.na(trip_purpose)) %>%
+  ggplot(., aes(trip_purpose, n)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  # scale_y_continuous(labels=scales::percent) +
+  labs(x = "", y = "Number of trips", title = "Purpose of yesterday's trips")
+
+trip_details %>%
+  mutate(
+    drive_alone = if_else(`tripdetails#2_1` == "Drove (alone)", "Drove alone", "Didn't drive alone"),
+    drive = if_else(`tripdetails#2_1` == "Drove (alone)" |
+      `tripdetails#2_1` == "Carpooled (with a member of my household)" |
+      `tripdetails#2_1` == "Carpooled (with someone outside of my household)", "Drove", "Didn't drive")
+  ) %>%
+  group_by(`tripdetails#1_1`) %>%
+  count(drive_alone) %>%
+  mutate(total = sum(n)) %>%
+  ggplot(., aes(`tripdetails#1_1`, n, fill = drive_alone)) +
+  geom_bar(stat = "identity") +
+  # scale_y_continuous(labels=scales::percent) +
+  labs(x = "", y = "Number of trips", title = "Purpose of yesterday's trips") +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange))
+
+trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  group_by(`tripdetails#1_1`) %>%
+  count(Mode) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#1_1`, perc, fill = Mode)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  geom_text(aes(label = paste(round(perc * 100, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    x = "", y = "Percent of trips per purpose", title = "Purpose of yesterday's trips",
+    caption = "Non-sustainable modes of transportation includes SOV trips only"
+  ) +
+  scale_fill_manual(values = c("#00607a", cahOrange)) +
+  theme_classic()
+
+trip_details %>%
+  left_join(., df %>% filter(survey == 1) %>% select(id, move_from)) %>%
+  mutate(
+    Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable"),
+    purpose = if_else(`tripdetails#1_1` == "Exercise", "Other", `tripdetails#1_1`)
+  ) %>%
+  group_by(move_from, purpose) %>%
+  count(Mode) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(purpose, perc, fill = Mode)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  geom_text(aes(label = paste(round(perc * 100, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    x = "", y = "Percent of trips per purpose", title = "Purpose of yesterday's trips",
+    caption = "Non-sustainable modes of transportation includes SOV trips only"
+  ) +
+  facet_wrap(~move_from) +
+  scale_fill_manual(values = c("#00607a", cahOrange)) +
+  theme_classic()
+
+
+trip_details %>%
+  mutate(drive_alone = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  group_by(`tripdetails#1_1`, drive_alone) %>%
+  summarise(
+    trips = n(),
+    people = length(unique(id))
+  ) %>%
+  ungroup() %>%
+  mutate(trips_per_person = trips / people) %>%
+  ggplot(., aes(`tripdetails#1_1`, trips_per_person, fill = drive_alone)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  geom_text(aes(label = round(trips_per_person, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  # scale_y_continuous(labels=scales::percent) +
+  labs(
+    x = "", y = "Number of trips per person", title = "Purpose of yesterday's trips",
+    caption = "Non-sustainable modes of transportation includes SOV trips only"
+  ) +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange))
+
+# Graph for project report:
+graph_trip_details <- trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  group_by(`tripdetails#1_1`) %>%
+  count(Mode) %>%
+  mutate(total = sum(n), perc = n / total)
+graph_trip_details$`tripdetails#1_1`[graph_trip_details$`tripdetails#1_1` == "Commuting (travel to/from work or school)"] <- "Commuting"
+graph_trip_details$`tripdetails#1_1`[graph_trip_details$`tripdetails#1_1` == "Errands (appointments, grocery shopping, etc.)"] <- "Errands"
+
+figure1.1 <-
+  graph_trip_details %>%
+  ggplot(aes(x = `tripdetails#1_1`, y = perc, fill = Mode)) +
+  labs(
+    x = "",
+    y = "Percent of yesterday's trips"
+  ) +
+  geom_col(stat = "identity", position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(cahLightBlue, cahLightOrange)) +
+  geom_text(aes(label = paste(round(perc * 100, 2), "%")),
+    vjust = 1.6, color = "black",
+    position = position_dodge(0.8), size = 6
+  ) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  theme_apa()
+
+ggsave(here::here("results", "figure1.1.png"), figure1.1, dpi = 600, height = 9, width = 16)
+```
+
+
+
+```{r}
+# ___Purpose of yesterday's trips by weekday ====
+```
+
+
+
+```{r}
+trip_details %>%
+  group_by(previous_day_of_wk_response) %>%
+  summarise(n = length(unique(id)))
+
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(
+    previous_day_of_wk_response,
+    `tripdetails#1_1`:`tripdetails#1_10`,
+    `morethan10#1_1`:`morethan10#1_10`
+  )) %>%
+  gather(., tripdetail, mode, `tripdetails#1_1`:`morethan10#1_10`, factor_key = TRUE) %>%
+  dplyr::filter(!is.na(mode)) %>%
+  group_by(previous_day_of_wk_response) %>%
+  count(mode) %>%
+  ggplot(., aes(x = mode, y = n)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  facet_wrap(~previous_day_of_wk_response) +
+  labs(x = "", y = "Number of trips for each mode", title = "Purpose of the trip")
+
+trip_details %>%
+  mutate(
+    trip_purpose = `tripdetails#1_1`,
+    trip_purpose = if_else(trip_purpose == "Exercise", "Other", trip_purpose),
+    trip_mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Not-sustainable", "Sustainable"),
+    day = if_else(previous_day_of_wk_response == "Sunday" |
+      previous_day_of_wk_response == "Saturday",
+    "Weekend", "Weekday"
+    ),
+    day = if_else(previous_day_of_wk_response == "Friday", "Friday", day)
+  ) %>%
+  group_by(day, trip_purpose, trip_mode) %>%
+  summarise(
+    trips = n(),
+    people = length(unique(id))
+  ) %>%
+  ungroup() %>%
+  mutate(trips_per_person = trips / people) %>%
+  ggplot(., aes(trip_purpose, trips_per_person, fill = trip_mode)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~day) +
+  # geom_text(aes(label=round(trips_per_person,2)), vjust=1.6, color="white",
+  # position = position_dodge(0.9), size=6)+
+  # scale_y_continuous(labels=scales::percent) +
+  labs(x = "", y = "Number of trips per person", title = "Purpose of yesterday's trips") +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange))
+
+trip_details %>%
+  mutate(
+    trip_purpose = `tripdetails#1_1`,
+    trip_purpose = if_else(trip_purpose == "Exercise", "Other", trip_purpose),
+    trip_mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Not-sustainable", "Sustainable"),
+    day = if_else(previous_day_of_wk_response == "Sunday" |
+      previous_day_of_wk_response == "Saturday",
+    "Weekend", "Weekday"
+    ),
+    day = if_else(previous_day_of_wk_response == "Friday", "Friday", day)
+  ) %>%
+  group_by(day, trip_purpose, trip_mode) %>%
+  summarise(trips = n()) %>%
+  ungroup() %>%
+  group_by(day, trip_purpose) %>%
+  mutate(total = sum(trips), perc = trips / total) %>%
+  ggplot(., aes(trip_purpose, perc, fill = trip_mode)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  facet_wrap(~day) +
+  geom_text(aes(label = paste(round(perc * 100, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(x = "", y = "Percent of trips per purpose", title = "Purpose of yesterday's trips") +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange)) +
+  theme_classic()
+
+
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(
+    `tripdetails#2_1`:`tripdetails#2_10`,
+    `morethan10#2_1`:`morethan10#2_10`
+  )) %>%
+  as.matrix(.) %>%
+  matrix(., ncol = 1) %>%
+  as.data.frame(.) %>%
+  dplyr::rename(transport_mode = V1) %>%
+  count(transport_mode) %>%
+  filter(!is.na(transport_mode)) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(reorder(transport_mode, -perc), perc)) +
+  geom_bar(stat = "identity", fill = c(cahDarkBlue, cahDarkBlue, cahDarkOrange, rep(cahDarkBlue, 5))) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips")
+```
+
+
+
+```{r}
+# ___For each purpose, what is the most frequent transport usage? ====
+```
+
+
+
+```{r}
+trip_details %>%
+  dplyr::group_by(`tripdetails#1_1`) %>%
+  count(`tripdetails#2_1`) %>%
+  filter(`tripdetails#1_1` == "Commuting (travel to/from work or school)") %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#2_1`, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Most frequent transportation mode for commuting")
+
+trip_details %>%
+  dplyr::group_by(`tripdetails#1_1`) %>%
+  count(`tripdetails#2_1`) %>%
+  filter(`tripdetails#1_1` == "Social activities") %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#2_1`, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Most frequent transportation mode for social activities")
+
+trip_details %>%
+  dplyr::group_by(`tripdetails#1_1`) %>%
+  count(`tripdetails#2_1`) %>%
+  filter(`tripdetails#1_1` == "Errands (appointments, grocery shopping, etc.)") %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#2_1`, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Most frequent transportation mode for errands")
+
+trip_details %>%
+  dplyr::group_by(`tripdetails#1_1`) %>%
+  count(`tripdetails#2_1`) %>%
+  filter(`tripdetails#1_1` == "Exercise") %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#2_1`, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Most frequent transportation mode for exercise")
+
+trip_details %>%
+  dplyr::group_by(`tripdetails#1_1`) %>%
+  count(`tripdetails#2_1`) %>%
+  filter(`tripdetails#1_1` == "Other") %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(`tripdetails#2_1`, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Most frequent transportation mode for other trips")
+```
+
+
+
+```{r}
+# ___Distance ====
+```
+
+
+
+```{r}
+trip_details %>%
+  rename(distance = `tripdetails#3_1_1`) %>%
+  filter(distance < 200) %>%
+  count(distance) %>%
+  mutate(total = sum(n)) %>%
+  filter(!is.na(distance)) %>%
+  ggplot(., aes(distance, n)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  # scale_y_continuous(labels=scales::percent) +
+  labs(x = "", y = "Count", title = "Distance in miles")
+
+trip_details %>%
+  rename(distance = `tripdetails#3_1_1`) %>%
+  filter(distance < 200) %>%
+  summarise(
+    mean_distance = mean(distance, na.rm = T),
+    median_distance = median(distance, na.rm = T)
+  )
+
+trip_details %>%
+  rename(distance = `tripdetails#3_1_1`) %>%
+  filter(distance < 200) %>%
+  group_by(`tripdetails#1_1`) %>%
+  summarise(
+    mean_distance = mean(distance, na.rm = T),
+    median_distance = median(distance, na.rm = T)
+  )
+
+trip_details %>%
+  rename(distance = `tripdetails#3_1_1`) %>%
+  filter(distance < 200) %>%
+  group_by(`tripdetails#2_1`) %>%
+  summarise(
+    mean_distance = mean(distance, na.rm = T),
+    median_distance = median(distance, na.rm = T)
+  )
+
+trip_details %>%
+  rename(
+    distance = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  filter(distance < 200) %>%
+  group_by(mode) %>%
+  summarise(
+    mean_distance = mean(distance, na.rm = T),
+    median_distance = median(distance, na.rm = T)
+  ) %>%
+  ggplot(., aes(mode, mean_distance)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = round(mean_distance, 2)), vjust = -0.3, size = 6) +
+  scale_y_continuous(limits = c(0, 23)) +
+  labs(x = "", y = "Average distance (in mi)", title = "Distance of travel by mode")
+```
+
+
+
+```{r}
+# _Safety using transportation ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(id, walkingsafety, bikingsafety, carpoolsafety, bussafety) %>%
+  gather(., mode, safety, walkingsafety:bussafety, factor_key = T) %>%
+  dplyr::filter(!is.na(safety)) %>%
+  dplyr::mutate(safety = tolower(safety)) %>%
+  dplyr::mutate(safety = factor(safety,
+    labels = c("2", "4", "3", "1")
+  )) %>%
+  dplyr::mutate(safety2 = recode(safety, "1" = 5, "2" = 4, "3" = 3, "4" = 2, "5" = 1)) %>%
+  mutate(safety2 = as.numeric(safety2)) %>%
+  group_by(mode) %>%
+  dplyr::summarise(avg = mean(safety2)) %>%
+  ggplot(., aes(mode, avg)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = round(avg, 2)), vjust = -0.3, size = 6) +
+  scale_y_continuous(limits = c(0, 5)) +
+  labs(
+    x = "", y = "Average safety", title = "How safe did you feel?",
+    subtitle = "1 (very unsafe) - 5 (very safe)",
+    caption = "Low number of observation! (45)"
+  )
+
+
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(id, repeatwalk, repeatbike, repeatcarpool, repeatbus) %>%
+  gather(., mode, repeat_y_n, repeatwalk:repeatbus, factor_key = T) %>%
+  dplyr::filter(!is.na(repeat_y_n)) %>%
+  group_by(mode, repeat_y_n) %>%
+  summarise(n = n()) %>%
+  ungroup() %>%
+  group_by(mode) %>%
+  mutate(nr_answer_q = sum(n)) %>%
+  ungroup() %>%
+  mutate(perc = n / nr_answer_q * 100)
+
+
+table(df$appcarpool)
+# unique(df$connecttocarpoolers)
+
+table(df$appbus)
+# unique(df$`appbusspecific `)
+```
+
+
+
+```{r}
+# _Transportation modes since last move ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(id, movingtransport_1:movingtransport_8)) %>%
+  dplyr::rename(
+    walk = movingtransport_1,
+    bike = movingtransport_2,
+    drive_alone = movingtransport_3,
+    carpool_w_hh = movingtransport_4,
+    carpool = movingtransport_8,
+    bus = movingtransport_5,
+    rideshare = movingtransport_6,
+    other = movingtransport_7
+  ) %>%
+  gather(., mode, frequency, walk:carpool, factor_key = T) %>%
+  dplyr::filter(!is.na(frequency)) %>%
+  dplyr::mutate(frequency = factor(frequency,
+    labels = c("5", "3", "6", "1", "2", "4")
+  )) %>%
+  dplyr::mutate(frequency = as.numeric(frequency)) %>%
+  group_by(mode) %>%
+  dplyr::summarise(avg = mean(frequency)) %>%
+  ggplot(., aes(mode, avg)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = round(avg, digits = 2)), vjust = -0.3, size = 6) +
+  labs(
+    x = "", y = "Average frequency of usage",
+    title = "Which transportation modes have you used to reach a destination?",
+    subtitle = "1 (never) - 6 (every day)"
+  )
+
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(id, movingtransport_1:movingtransport_8)) %>%
+  dplyr::rename(
+    walk = movingtransport_1,
+    bike = movingtransport_2,
+    drive_alone = movingtransport_3,
+    carpool_w_hh = movingtransport_4,
+    carpool = movingtransport_8,
+    bus = movingtransport_5,
+    rideshare = movingtransport_6,
+    other = movingtransport_7
+  ) %>%
+  gather(., mode, frequency, walk:carpool, factor_key = T) %>%
+  dplyr::filter(!is.na(frequency)) %>%
+  dplyr::mutate(frequency = factor(frequency,
+    labels = c("5", "3", "6", "1", "2", "4")
+  )) %>%
+  dplyr::mutate(frequency = as.numeric(frequency)) %>%
+  group_by(mode) %>%
+  dplyr::summarise(median = median(frequency)) %>%
+  ggplot(., aes(mode, median)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = round(median, digits = 2)), vjust = -0.3, size = 6) +
+  labs(
+    x = "", y = "Median frequency of usage",
+    title = "Which transportation modes have you used to reach a destination?",
+    subtitle = "1 (never) - 6 (every day)"
+  )
+
+df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(id, movingtransport_1:movingtransport_8, days_since_movein_s1)) %>%
+  dplyr::rename(
+    walk = movingtransport_1,
+    bike = movingtransport_2,
+    drive_alone = movingtransport_3,
+    carpool_w_hh = movingtransport_4,
+    carpool = movingtransport_8,
+    bus = movingtransport_5,
+    rideshare = movingtransport_6,
+    other = movingtransport_7
+  ) %>%
+  mutate(
+    days_since_movein_s1 = case_when(
+      days_since_movein_s1 > 364 ~ "1 year or more",
+      days_since_movein_s1 > 179 ~ "6 mo - 1 year",
+      days_since_movein_s1 > 119 ~ "4 - 6 mo",
+      days_since_movein_s1 > 59 ~ "2 - 4 mo",
+      TRUE ~ "Less than 2 mo"
+    ),
+    days_since_movein_s1 = factor(days_since_movein_s1,
+      levels = c(
+        "Less than 2 mo", "2 - 4 mo",
+        "4 - 6 mo", "6 mo - 1 year",
+        "1 year or more"
+      )
+    )
+  ) %>%
+  gather(., mode, frequency, walk:carpool, factor_key = T) %>%
+  dplyr::filter(!is.na(frequency)) %>%
+  dplyr::mutate(frequency = factor(frequency,
+    labels = c("5", "3", "6", "1", "2", "4")
+  )) %>%
+  dplyr::mutate(frequency = as.numeric(frequency)) %>%
+  group_by(mode, days_since_movein_s1) %>%
+  dplyr::summarise(avg = mean(frequency)) %>%
+  ggplot(., aes(days_since_movein_s1, avg)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  facet_wrap(~mode) +
+  geom_text(aes(label = round(avg, digits = 2)), vjust = -0.3, size = 6) +
+  labs(
+    x = "Time since move-in", y = "Average frequency of usage",
+    title = "Which transportation modes have you used to reach a destination?",
+    subtitle = "1 (never) - 6 (every day)"
+  )
+```
+
+
+
+```{r}
+# _Transportation modes not yet used ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  dplyr::summarise(
+    walking = sum(!is.na(newmovetransport_1)),
+    biking = sum(!is.na(newmovetransport_2)),
+    driving_alone = sum(!is.na(newmovetransport_3)),
+    carpooling_w_hh = sum(!is.na(newmovetransport_4)),
+    carpooling = sum(!is.na(newmovetransport_9)),
+    bus = sum(!is.na(newmovetransport_5)),
+    rideshare = sum(!is.na(newmovetransport_6)),
+    e_scooter = sum(!is.na(newmovetransport_7)),
+    other = sum(!is.na(newmovetransport_8))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  mutate(perc = frequency / 258) %>%
+  ggplot(., aes(mode_transportation, perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    x = "", y = "Percent of people", title = "Which modes of transportation do you plan on using but have not yet used?",
+    subtitle = "Select all that apply"
+  )
+
+df %>%
+  filter(survey == 1) %>%
+  filter(movingtransport_1 == "Never") %>% # never walked before
+  summarise(
+    never_walked = n(),
+    plan_walking = sum(!is.na(newmovetransport_1)),
+    proportion_walk = plan_walking / never_walked
+  ) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_2 == "Never") %>% # never biked before
+    summarise(
+      never_biked = n(),
+      plan_biking = sum(!is.na(newmovetransport_2)),
+      proportion_bike = plan_biking / never_biked
+    )) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_3 == "Never") %>% # never drive alone before
+    summarise(
+      never_drove_alone = n(),
+      plan_driving_alone = sum(!is.na(newmovetransport_3)),
+      proportion_drive_alone = plan_driving_alone / never_drove_alone
+    )) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_4 == "Never") %>% # never carpooled with household before
+    summarise(
+      never_carpooled_hh = n(),
+      plan_carpooling_hh = sum(!is.na(newmovetransport_4)),
+      proportion_carpool_hh = plan_carpooling_hh / never_carpooled_hh
+    )) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_8 == "Never") %>% # never carpooled before
+    summarise(
+      never_carpooled = n(),
+      plan_carpooling = sum(!is.na(newmovetransport_9)),
+      proportion_carpool = plan_carpooling / never_carpooled
+    )) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_5 == "Never") %>% # never took the bus before
+    summarise(
+      never_bus = n(),
+      plan_bus = sum(!is.na(newmovetransport_5)),
+      proportion_bus = plan_bus / never_bus
+    )) %>%
+  merge(., df %>% filter(survey == 1) %>% filter(movingtransport_6 == "Never") %>% # never took Lyft/Uber before
+    summarise(
+      never_rideshare = n(),
+      plan_rideshare = sum(!is.na(newmovetransport_6)),
+      proportion_rideshare = plan_rideshare / never_rideshare
+    )) %>%
+  gather(., mode_transportation, measurement,
+    c(
+      proportion_walk, proportion_bike, proportion_drive_alone, proportion_carpool_hh,
+      proportion_carpool, proportion_bus, proportion_rideshare
+    ),
+    factor_key = TRUE
+  ) %>%
+  dplyr::mutate(mode = recode(mode_transportation,
+    "proportion_walk" = "walk",
+    "proportion_bike" = "bike",
+    "proportion_drive_alone" = "drive_alone",
+    "proportion_carpool_hh" = "carpool_with_household",
+    "proportion_carpool" = "carpool",
+    "proportion_bus" = "bus",
+    "proportion_rideshare" = "rideshare"
+  )) %>%
+  ggplot(., aes(reorder(mode, -measurement), measurement)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(measurement * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    x = "", y = "Percent of people",
+    title = "Out of all people who haven't used that mode of transportation, how many plan on using it?"
+  )
+```
+
+
+
+```{r}
+# _Transportation modes never plan on using ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  dplyr::summarise(
+    walking = sum(!is.na(neverplantransport_1)),
+    biking = sum(!is.na(neverplantransport_2)),
+    driving_alone = sum(!is.na(neverplantransport_3)),
+    carpooling_w_hh = sum(!is.na(neverplantransport_4)),
+    carpooling = sum(!is.na(neverplantransport_9)),
+    bus = sum(!is.na(neverplantransport_5)),
+    rideshare = sum(!is.na(neverplantransport_6)),
+    e_scooter = sum(!is.na(neverplantransport_7)),
+    other = sum(!is.na(neverplantransport_8))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  mutate(perc = frequency / 258) %>%
+  ggplot(., aes(reorder(mode_transportation, -perc), perc)) +
+  geom_bar(stat = "identity", fill = cahMedBlue) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")), vjust = -0.3, size = 6) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    x = "", y = "Percent of people", title = "Which modes of transportation do you never plan on using?",
+    subtitle = "Select all that apply"
+  )
+```
+
+
+
+```{r}
+# _Transportation modes have used / plan on using / never plan on using ====
+```
+
+
+
+```{r}
+used <- df %>%
+  filter(survey == 1) %>%
+  dplyr::select(c(id, move_from, movingtransport_1:movingtransport_8)) %>%
+  dplyr::rename(
+    walking = movingtransport_1,
+    biking = movingtransport_2,
+    driving_alone = movingtransport_3,
+    carpooling_w_hh = movingtransport_4,
+    carpooling = movingtransport_8,
+    bus = movingtransport_5,
+    rideshare = movingtransport_6,
+    other = movingtransport_7
+  ) %>%
+  gather(., mode_transportation, frequency_usage, walking:carpooling, factor_key = T) %>%
+  filter(!is.na(frequency_usage)) %>% # eliminate those that didn't answer the question
+  mutate(frequency_used = if_else(frequency_usage == "Never", "Not used", "Used")) %>%
+  group_by(move_from, mode_transportation) %>%
+  mutate(
+    n_id = length(unique(id)),
+    prop_used = mean(frequency_used == "Used")
+  ) %>%
+  group_by(move_from, mode_transportation) %>%
+  summarise(
+    n_id = unique(n_id),
+    prop_used = unique(prop_used)
+  ) %>%
+  mutate(q = "Have used")
+
+
+ids_plan_using <- df %>%
+  filter(survey == 1) %>%
+  filter(!is.na(newmovetransport_1)) %>%
+  select(id, move_from) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_2)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_3)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_4)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_5)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_6)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_8)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(newmovetransport_9)) %>% select(id, move_from))
+ids_plan_using <- ids_plan_using %>% distinct()
+table(ids_plan_using$move_from)
+
+plan_using <- df %>%
+  filter(survey == 1) %>%
+  group_by(move_from) %>%
+  dplyr::summarise(
+    walking = sum(!is.na(newmovetransport_1)),
+    biking = sum(!is.na(newmovetransport_2)),
+    driving_alone = sum(!is.na(newmovetransport_3)),
+    carpooling_w_hh = sum(!is.na(newmovetransport_4)),
+    carpooling = sum(!is.na(newmovetransport_9)),
+    bus = sum(!is.na(newmovetransport_5)),
+    rideshare = sum(!is.na(newmovetransport_6)),
+    other = sum(!is.na(newmovetransport_8))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  ungroup() %>%
+  mutate(freq_id_move_from = case_when(
+    move_from == "Another address within the same county" ~ 85,
+    move_from == "Out of state" ~ 59,
+    move_from == "Another North Carolina county" ~ 93
+  )) %>%
+  mutate(
+    prop_used = frequency / freq_id_move_from,
+    q = "Plan on using"
+  )
+
+ids_no_plan_using <- df %>%
+  filter(survey == 1) %>%
+  filter(!is.na(neverplantransport_1)) %>%
+  select(id, move_from) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_2)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_3)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_4)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_5)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_6)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_8)) %>% select(id, move_from)) %>%
+  bind_rows(., df %>% filter(survey == 1) %>%
+    filter(!is.na(neverplantransport_9)) %>% select(id, move_from))
+ids_no_plan_using <- ids_no_plan_using %>% distinct()
+table(ids_no_plan_using$move_from)
+
+no_plan_using <- df %>%
+  filter(survey == 1) %>%
+  group_by(move_from) %>%
+  dplyr::summarise(
+    walking = sum(!is.na(neverplantransport_1)),
+    biking = sum(!is.na(neverplantransport_2)),
+    driving_alone = sum(!is.na(neverplantransport_3)),
+    carpooling_w_hh = sum(!is.na(neverplantransport_4)),
+    carpooling = sum(!is.na(neverplantransport_9)),
+    bus = sum(!is.na(neverplantransport_5)),
+    rideshare = sum(!is.na(neverplantransport_6)),
+    other = sum(!is.na(neverplantransport_8))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  ungroup() %>%
+  mutate(freq_id_move_from = case_when(
+    move_from == "Another address within the same county" ~ 80,
+    move_from == "Out of state" ~ 51,
+    move_from == "Another North Carolina county" ~ 79
+  )) %>%
+  mutate(
+    prop_used = frequency / freq_id_move_from,
+    q = "Never plan on using"
+  )
+
+have_plan_not <- bind_rows(
+  used[, c(1:2, 4:5)],
+  plan_using[, c(1:2, 5:6)],
+  no_plan_using[, c(1:2, 5:6)]
+)
+
+have_plan_not %>%
+  rename(Plan = q) %>%
+  ggplot(data = ., aes(x = mode_transportation, y = prop_used, fill = Plan)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~move_from) +
+  labs(
+    x = "", y = "Proportion",
+    title = "What modes of transportation have people used, plan on using or never plan on using?",
+    subtitle = "Proportion of people out of those who answered the question"
+  ) +
+  scale_fill_manual(values = c(cahDarkBlue, cahGrey, cahLightBlue))
+```
+
+
+
+```{r}
+# _Pulse Questions ====
+```
+
+
+
+```{r}
+df %>%
+  filter(survey == 1) %>%
+  ggplot(., aes(x = milesdriven)) +
+  geom_histogram(binwidth = 50, color = cahDarkBlue, fill = "white") +
+  geom_vline(aes(xintercept = median(milesdriven, na.rm = T)),
+    color = cahLightOrange, linetype = "dashed", size = 1
+  ) +
+  geom_vline(aes(xintercept = mean(milesdriven, na.rm = T)),
+    color = cahGrey, linetype = "dashed", size = 1
+  ) +
+  scale_x_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
+  labs(
+    x = "Miles driven in the past 7 days", title = "Histogram",
+    subtitle = "median (orange) and mean (grey)"
+  )
+
+df %>%
+  filter(survey == 1) %>%
+  ggplot(., aes(x = percentalonedrives_1)) +
+  geom_histogram(binwidth = 1, color = cahDarkBlue, fill = "white") +
+  geom_vline(aes(xintercept = median(percentalonedrives_1, na.rm = T)),
+    color = cahLightOrange, linetype = "dashed", size = 1
+  ) +
+  geom_vline(aes(xintercept = mean(percentalonedrives_1, na.rm = T)),
+    color = cahGrey, linetype = "dashed", size = 1
+  ) +
+  scale_x_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
+  labs(
+    x = "Percent of those miles that were driven alone", title = "Histogram",
+    subtitle = "median (orange) and mean (grey)"
+  )
+
+df %>%
+  filter(survey == 1) %>%
+  ggplot(., aes(x = milesdriven_alone)) +
+  geom_histogram(binwidth = 20, color = cahDarkBlue, fill = "white") +
+  geom_vline(aes(xintercept = median(milesdriven_alone, na.rm = T)),
+    color = cahLightOrange, linetype = "dashed", size = 1
+  ) +
+  geom_vline(aes(xintercept = mean(milesdriven_alone, na.rm = T)),
+    color = cahGrey, linetype = "dashed", size = 1
+  ) +
+  scale_x_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
+  labs(
+    x = "Miles driven alone", title = "Histogram",
+    subtitle = "median (orange) and mean (grey)"
+  )
+```
+
+
+
+```{r}
+# SURVEY 1: H1: WELCOME BOX vs. CONTROL ====
+# _Analysis (OLS + T-test + Graph) ====
+```
+
+
+
+```{r}
+reg_s1 <- df %>%
+  filter(survey == 1) %>%
+  group_by(id) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition + city + days_since_movein_s1, data = reg_s1))
+summary(lm(mean_percent ~ condition, data = reg_s1))
+
+
+summary(lm(mean_absolute ~ condition + city + days_since_movein_s1, data = reg_s1))
+summary(lm(mean_absolute ~ condition, data = reg_s1))
+t.test(mean_absolute ~ condition, data = reg_s1)
+
+reg_s1 %>%
+  group_by(condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute)) +
+  geom_bar(stat = "identity", fill = cahDarkBlue) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention (S1)", x = "",
+    y = "Average number of miles driven alone"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)), vjust = 1.6, color = "white", size = 6)
+```
+
+
+
+```{r}
+# __Without outliers (miles driven; based on IQR) ====
+```
+
+
+
+```{r}
+q1 <- df %>%
+  filter(survey == 1) %>%
+  {
+    quantile(.$milesdriven, .25, na.rm = T)
+  }
+q3 <- df %>%
+  filter(survey == 1) %>%
+  {
+    quantile(.$milesdriven, .75, na.rm = T)
+  }
+IQR <- df %>%
+  filter(survey == 1) %>%
+  {
+    IQR(.$milesdriven, na.rm = T)
+  }
+
+df_no_outliers <- subset(df, df$milesdriven > (q1 - 1.5 * IQR) & df$milesdriven < (q3 + 1.5 * IQR))
+
+
+reg_s1.1 <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(id) %>%
+  dplyr::summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition + city + days_since_movein_s1, data = reg_s1.1))
+summary(lm(mean_percent ~ condition, data = reg_s1.1))
+t.test(mean_percent ~ condition, data = reg_s1.1)
+
+summary(lm(mean_absolute ~ condition + city + days_since_movein_s1, data = reg_s1.1))
+summary(lm(mean_absolute ~ condition, data = reg_s1.1))
+t.test(mean_absolute ~ condition, data = reg_s1.1)
+
+reg_s1.1 %>%
+  group_by(condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute)) +
+  geom_bar(stat = "identity", fill = cahDarkBlue) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention (S1)", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)), vjust = 1.6, color = "white", size = 6) +
+  theme_classic()
+
+# Graphing for project report:
+graph_s1 <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(condition) %>%
+  dplyr::summarise(mean = mean(milesdriven_alone, na.rm = TRUE), sd = sd(milesdriven_alone, na.rm = TRUE), n = n()) %>%
+  dplyr::mutate(
+    se = sd / sqrt(n),
+    lower.ci = mean - qt(1 - (0.05 / 2), n - 1) * se,
+    upper.ci = mean + qt(1 - (0.05 / 2), n - 1) * se
+  )
+graph_s1$condition[graph_s1$condition == "box"] <- "Welcome Box condition"
+graph_s1$condition[graph_s1$condition == "control"] <- "Control condition"
+graph_s1$condition <- factor(graph_s1$condition, levels = c(
+  "Welcome Box condition",
+  "Control condition"
+))
+
+# Graphing code.
+figure1 <-
+  graph_s1 %>%
+  ggplot(aes(x = condition, y = mean)) +
+  labs(
+    x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_col(position = position_dodge(0.9), fill = cahMedBlue, width = 0.7) +
+  geom_errorbar(
+    position = position_dodge(0.9), width = 0.2, color = "black",
+    aes(ymin = lower.ci, ymax = upper.ci)
+  ) +
+  geom_text(aes(label = round(mean, 2), y = 5), vjust = 0, nudge_y = 0.2, color = "white", size = 6) +
+  scale_y_continuous(expand = c(0, 0), breaks = seq(0, 100, 20)) +
+  coord_cartesian(ylim = c(1, 100)) +
+  theme_apa()
+
+ggsave(here::here("results", "figure1.png"), figure1, dpi = 600, height = 9, width = 12)
+
+###
+
+summary(lm(mean_percent ~ condition * city + days_since_movein_s1, data = reg_s1.1))
+summary(lm(mean_absolute ~ condition * city + days_since_movein_s1, data = reg_s1.1))
+
+
+emmeans(lm(mean_percent ~ condition * city + days_since_movein_s1, data = reg_s1.1),
+  specs = pairwise ~ condition | city
+)
+emmeans(lm(mean_absolute ~ condition * city + days_since_movein_s1, data = reg_s1.1),
+  specs = pairwise ~ condition | city
+)
+
+reg_s1.1 %>%
+  group_by(city, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = city, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention (S1)", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+
+# ___Without outliers & by move-from ====
+
+reg_s1_movefrom <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(miles_carpool = milesdriven - milesdriven_alone) %>%
+  group_by(id, move_from) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_total = mean(milesdriven, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    mean_carpool = mean(miles_carpool, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+table(reg_s1_movefrom$move_from)
+
+
+summary(lm(mean_absolute ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom)) #***
+summary(lm(mean_absolute ~ condition * move_from * city + days_since_movein_s1, data = reg_s1_movefrom))
+
+emmeans(lm(mean_absolute ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom),
+  specs = pairwise ~ condition | move_from
+)
+
+reg_s1_movefrom %>%
+  group_by(move_from, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic() +
+  geom_signif(
+    y_position = c(120), xmin = c(1.8), xmax = c(2.2),
+    annotation = c("*"), tip_length = 0
+  )
+
+df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(move_from, condition) %>%
+  summarise(
+    nr_obs = length(!is.na(milesdriven_alone)),
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    sd_absolute = sd(milesdriven_alone, na.rm = T),
+    ci_absolute = (1.969 * (sd_absolute / sqrt(nr_obs))),
+    se__absolute = sd_absolute / sqrt(nr_obs)
+  ) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  geom_errorbar(aes(ymin = mean_absolute - ci_absolute, ymax = mean_absolute + ci_absolute),
+    width = .2, # Width of the error bars
+    position = position_dodge(.9)
+  ) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed; 95% CIs"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(move_from, condition) %>%
+  summarise(
+    nr_obs = length(!is.na(milesdriven_alone)),
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    sd_absolute = sd(milesdriven_alone, na.rm = T),
+    ci_absolute = (1.969 * (sd_absolute / sqrt(nr_obs))),
+    se_absolute = sd_absolute / sqrt(nr_obs)
+  ) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  geom_errorbar(aes(ymin = mean_absolute - se_absolute, ymax = mean_absolute + se_absolute),
+    width = .2, # Width of the error bars
+    position = position_dodge(.9)
+  ) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed; Standard error of the mean"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Graphing for project report:
+graph_movefrom <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(condition, move_from) %>%
+  dplyr::summarise(mean = mean(milesdriven_alone, na.rm = TRUE), sd = sd(milesdriven_alone, na.rm = TRUE), n = n()) %>%
+  dplyr::mutate(
+    se = sd / sqrt(n),
+    lower.ci = mean - qt(1 - (0.05 / 2), n - 1) * se,
+    upper.ci = mean + qt(1 - (0.05 / 2), n - 1) * se
+  )
+graph_movefrom$condition[graph_movefrom$condition == "box"] <- "Welcome Box condition"
+graph_movefrom$condition[graph_movefrom$condition == "control"] <- "Control condition"
+graph_movefrom$condition <- factor(graph_movefrom$condition, levels = c(
+  "Welcome Box condition",
+  "Control condition"
+))
+
+figure3 <-
+  graph_movefrom %>%
+  ggplot(aes(x = move_from, y = mean, fill = condition)) +
+  labs(
+    x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_col(stat = "identity", position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  geom_errorbar(
+    position = position_dodge(0.8), width = 0.2, color = "light grey",
+    aes(ymin = lower.ci, ymax = upper.ci)
+  ) +
+  geom_text(aes(label = round(mean, 2), y = 5),
+    vjust = 0, color = "white",
+    position = position_dodge(0.8), size = 6
+  ) +
+  scale_y_continuous(expand = c(0, 0), breaks = seq(0, 150, 20)) +
+  coord_cartesian(ylim = c(1, 150)) +
+  theme_apa()
+
+ggsave(here::here("results", "figure3.png"), figure3, dpi = 600, height = 9, width = 16)
+
+
+# ____Details explaining the difference ====
+
+# Total number of miles driven:
+summary(lm(mean_total ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom)) #***
+summary(lm(mean_total ~ condition * move_from * city + days_since_movein_s1, data = reg_s1_movefrom))
+
+emmeans(lm(mean_total ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom),
+  specs = pairwise ~ condition | move_from
+)
+
+reg_s1_movefrom %>%
+  group_by(move_from, condition) %>%
+  summarise(mean_total = mean(mean_total, na.rm = T)) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_total, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_total, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Percent of miles driven alone:
+summary(lm(mean_percent ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom))
+summary(lm(mean_percent ~ condition * move_from * city + days_since_movein_s1, data = reg_s1_movefrom))
+
+emmeans(lm(mean_percent ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom),
+  specs = pairwise ~ condition | move_from
+)
+
+reg_s1_movefrom %>%
+  group_by(move_from, condition) %>%
+  summarise(mean_percent = mean(mean_percent, na.rm = T)) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_percent, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average percentage of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Percent of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_percent, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Total number of miles carpooled:
+summary(lm(mean_carpool ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom)) #***
+summary(lm(mean_carpool ~ condition * move_from * city + days_since_movein_s1, data = reg_s1_movefrom))
+
+emmeans(lm(mean_carpool ~ condition * move_from + city + days_since_movein_s1, data = reg_s1_movefrom),
+  specs = pairwise ~ condition | move_from
+)
+
+reg_s1_movefrom %>%
+  group_by(move_from, condition) %>%
+  summarise(mean_carpool = mean(mean_carpool, na.rm = T)) %>%
+  ggplot(data = ., aes(x = move_from, y = mean_carpool, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles carpooled in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles carpooled",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_carpool, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Mode of transportation before
+df %>%
+  filter(survey == 1) %>%
+  group_by(move_from) %>%
+  summarise(
+    walking = sum(!is.na(transport_before_1)),
+    biking = sum(!is.na(transport_before_2)),
+    driving_alone = sum(!is.na(transport_before_3)),
+    carpooling_w_hh = sum(!is.na(transport_before_4)),
+    carpooling = sum(!is.na(transport_before_4)),
+    bus = sum(!is.na(transport_before_6)),
+    train = sum(!is.na(transport_before_7)),
+    rideshare = sum(!is.na(transport_before_8)),
+    e_scooter = sum(!is.na(transport_before_9)),
+    other = sum(!is.na(transport_before_10))
+  ) %>%
+  gather(., mode_transportation, frequency, walking:other, factor_key = TRUE) %>%
+  group_by(move_from, mode_transportation) %>%
+  mutate(same_county = 91, another_county = 101, state = 66) %>%
+  ungroup() %>%
+  mutate(percent = case_when(
+    move_from == "Another North Carolina county" ~ frequency / another_county,
+    move_from == "Another address within the same county" ~ frequency / same_county,
+    move_from == "Out of state" ~ frequency / state
+  )) %>%
+  ggplot(., aes(mode_transportation, percent, fill = move_from)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahDarkOrange, cahGrey)) +
+  geom_text(aes(label = paste0(round(percent * 100, 1), "%")),
+    vjust = 1.6,
+    color = "black",
+    position = position_dodge(0.9), size = 6
+  ) +
+  # geom_text(aes(label=paste0(round(percent*100,1),"%")), vjust=-0.3, size=6) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    x = "", y = "Proportion of people", title = "Which modes of transportation did you use most often from your previous address?",
+    caption = "Select all that apply"
+  )
+
+# Trip details
+df %>%
+  filter(survey == 1) %>%
+  group_by(move_from, condition) %>%
+  summarise(mean_nr_trips = mean(tripcount))
+
+left_join(trip_details, df %>% filter(survey == 1) %>% select(id, move_from), by = "id") %>%
+  mutate(mode = recode(`tripdetails#2_1`,
+    `Carpooled (with a member of my household)` = "Carpooled",
+    `Carpooled (with someone outside of my household)` = "Carpooled"
+  )) %>%
+  group_by(condition, move_from) %>%
+  count(mode) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(reorder(mode, -perc), perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")),
+    vjust = -0.5, size = 6,
+    color = "black", position = position_dodge(0.9)
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips") +
+  # theme(axis.text.x = element_text(angle = -45)) +
+  facet_wrap(~move_from)
+
+left_join(trip_details, df %>% filter(survey == 1) %>% select(id, move_from), by = "id") %>%
+  mutate(mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Not sustainable", "Sustainable")) %>%
+  group_by(condition, move_from) %>%
+  count(mode) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  ggplot(., aes(reorder(mode, -perc), perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")),
+    vjust = -0.5, size = 6,
+    color = "black", position = position_dodge(0.9)
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips") +
+  # theme(axis.text.x = element_text(angle = -45)) +
+  facet_wrap(~move_from)
+
+left_join(trip_details, df %>% filter(survey == 1) %>% select(id, move_from), by = "id") %>%
+  mutate(mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Not sustainable", "Sustainable")) %>%
+  group_by(condition, move_from) %>%
+  count(mode) %>%
+  mutate(total = sum(n), perc = n / total) %>%
+  filter(mode == "Sustainable") %>%
+  ggplot(., aes(reorder(mode, -perc), perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")),
+    vjust = -0.5, size = 6,
+    color = "black", position = position_dodge(0.9)
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips") +
+  # theme(axis.text.x = element_text(angle = -45)) +
+  facet_wrap(~move_from)
+
+# Is the proportion of sustainable trips the same in the box and the control group?
+prop.test(x = c(53, 30), n = c(115, 101)) # Another address within same county: p-value = 0.01982
+prop.test(x = c(56, 34), n = c(148, 113)) # Another NC county: p-value = 0.2405
+prop.test(x = c(36, 38), n = c(81, 76)) # Out of state: p-value = 0.5913
+
+
+left_join(trip_details, df %>% filter(survey == 1) %>%
+  select(id, move_from), by = "id") %>%
+  dplyr::mutate(mode = recode(`tripdetails#2_1`,
+    `Carpooled (with a member of my household)` = "Carpooled",
+    `Carpooled (with someone outside of my household)` = "Carpooled"
+  )) %>%
+  group_by(move_from, condition, mode) %>%
+  summarise(mean_miles = mean(`tripdetails#3_1_1`)) %>%
+  ggplot(., aes(mode, mean_miles, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  geom_text(aes(label = round(mean_miles, 2)),
+    vjust = 1.6, color = "black",
+    position = position_dodge(0.9), size = 6
+  ) +
+  labs(
+    x = "", y = "Number of miles",
+    title = "Average number of miles travelled yesterday"
+  ) +
+  # theme(axis.text.x = element_text(angle = -45)) +
+  facet_wrap(~move_from)
+
+
+# ___Without outliers & by walkability score ====
+
+reg_s1_walkability <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(miles_carpool = milesdriven - milesdriven_alone) %>%
+  group_by(id) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_total = mean(milesdriven, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    mean_carpool = mean(miles_carpool, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1],
+    walkability_score = mean(walkability_score, na.rm = T),
+    walkability_score_bucket = walkability_score_bucket,
+    transit_score = transit_score,
+    transit_score_bucket = transit_score_bucket,
+    bike_score = bike_score,
+    bike_score_bucket = bike_score_bucket,
+    move_from = move_from,
+    above_median = ifelse(walkability_score <= 21, 1, 0)
+  )
+reg_s1_walkability <- reg_s1_walkability %>%
+  mutate(
+    walkability_score_bucket2 = case_when(
+      walkability_score_bucket == "Very Car-Dependent" ~ "Very Car-Dependent",
+      walkability_score_bucket == "Car-Dependent" ~ "Car-Dependent",
+      TRUE ~ "Walkable"
+    ),
+    walkability_score_bucket2 = factor(walkability_score_bucket2,
+      levels = c(
+        "Very Car-Dependent", "Car-Dependent",
+        "Walkable"
+      )
+    ),
+    transit_score_bucket2 = case_when(
+      transit_score_bucket == "Minimal Transit" ~ "Minimal Transit",
+      transit_score_bucket == "Some Transit" ~ "Some Transit",
+      TRUE ~ "NA"
+    ),
+    bike_score_bucket2 = if_else(bike_score_bucket == "Somewhat Bikeable", "Somewhat Bikeable", "Bikeable")
+  )
+reg_s1_walkability$transit_score_bucket[is.na(reg_s1_walkability$transit_score)] <- NA
+reg_s1_walkability$transit_score_bucket2[reg_s1_walkability$transit_score_bucket2 == "NA"] <- NA
+
+table(reg_s1_walkability$walkability_score_bucket)
+table(reg_s1_walkability$city, reg_s1_walkability$walkability_score_bucket)
+mean(reg_s1_walkability$walkability_score)
+reg_s1_walkability %>%
+  group_by(city) %>%
+  summarise(mean = mean(walkability_score))
+
+summary(lm(mean_absolute ~ condition * walkability_score + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * walkability_score * city + days_since_movein_s1, data = reg_s1_walkability))
+
+summary(lm(mean_absolute ~ condition * walkability_score_bucket + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * walkability_score_bucket * city + days_since_movein_s1, data = reg_s1_walkability))
+
+emmeans(lm(mean_absolute ~ condition * walkability_score_bucket + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | walkability_score_bucket
+)
+
+summary(lm(mean_absolute ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * walkability_score_bucket2 * city + days_since_movein_s1, data = reg_s1_walkability))
+
+emmeans(lm(mean_absolute ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | walkability_score_bucket2
+)
+emmeans(lm(mean_absolute ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ walkability_score_bucket2 | condition
+)
+
+ggplot(
+  reg_s1_walkability,
+  aes(x = walkability_score, y = mean_absolute, group = condition)
+) +
+  geom_line(aes(color = condition)) +
+  geom_point(aes(color = condition))
+
+reg_s1_walkability %>%
+  group_by(walkability_score_bucket, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+reg_s1_walkability %>%
+  group_by(walkability_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+summary(lm(mean_total ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability))
+emmeans(lm(mean_total ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | walkability_score_bucket2
+)
+
+reg_s1_walkability %>%
+  group_by(walkability_score_bucket2, condition) %>%
+  summarise(mean_total = mean(mean_total, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket2, y = mean_total, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_total, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+summary(lm(mean_percent ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability))
+emmeans(lm(mean_percent ~ condition * walkability_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | walkability_score_bucket2
+)
+
+reg_s1_walkability %>%
+  group_by(walkability_score_bucket2, condition) %>%
+  summarise(mean_percent = mean(mean_percent, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket2, y = mean_percent, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Percentage of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Percent of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = paste(round(mean_percent, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+reg_s1_walkability %>%
+  group_by(move_from, walkability_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~move_from) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+reg_s1_walkability %>%
+  group_by(city, walkability_score_bucket, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~city) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+reg_s1_walkability %>%
+  group_by(city, walkability_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = walkability_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~city) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+# Graphing for project report:
+graph_walkability <- df_no_outliers
+graph_walkability <- graph_walkability %>%
+  mutate(
+    walkability_score_bucket2 = case_when(
+      walkability_score_bucket == "Very Car-Dependent" ~ "Very Car-Dependent",
+      walkability_score_bucket == "Car-Dependent" ~ "Car-Dependent",
+      TRUE ~ "Walkable"
+    ),
+    walkability_score_bucket2 = factor(walkability_score_bucket2,
+      levels = c(
+        "Very Car-Dependent", "Car-Dependent",
+        "Walkable"
+      )
+    ),
+    transit_score_bucket2 = case_when(
+      transit_score_bucket == "Minimal Transit" ~ "Minimal Transit",
+      transit_score_bucket == "Some Transit" ~ "Some Transit",
+      TRUE ~ "NA"
+    ),
+    bike_score_bucket2 = if_else(bike_score_bucket == "Somewhat Bikeable", "Somewhat Bikeable", "Bikeable")
+  )
+graph_walkability$transit_score_bucket[is.na(graph_walkability$transit_score)] <- NA
+graph_walkability$transit_score_bucket2[graph_walkability$transit_score_bucket2 == "NA"] <- NA
+
+graph_walkability <- graph_walkability %>%
+  filter(survey == 1) %>%
+  group_by(condition, walkability_score_bucket2) %>%
+  dplyr::summarise(mean = mean(milesdriven_alone, na.rm = TRUE), sd = sd(milesdriven_alone, na.rm = TRUE), n = n()) %>%
+  dplyr::mutate(
+    se = sd / sqrt(n),
+    lower.ci = mean - qt(1 - (0.05 / 2), n - 1) * se,
+    upper.ci = mean + qt(1 - (0.05 / 2), n - 1) * se
+  )
+graph_walkability$condition[graph_walkability$condition == "box"] <- "Welcome Box condition"
+graph_walkability$condition[graph_walkability$condition == "control"] <- "Control condition"
+graph_walkability$condition <- factor(graph_walkability$condition, levels = c(
+  "Welcome Box condition",
+  "Control condition"
+))
+
+figure4 <-
+  graph_walkability %>%
+  ggplot(aes(x = walkability_score_bucket2, y = mean, fill = condition)) +
+  labs(
+    x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_col(stat = "identity", position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  geom_errorbar(
+    position = position_dodge(0.8), width = 0.2, color = "black",
+    aes(ymin = lower.ci, ymax = upper.ci)
+  ) +
+  geom_text(aes(label = round(mean, 2), y = 5),
+    vjust = 0, color = "white",
+    position = position_dodge(0.8), size = 6
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  theme_apa()
+
+ggsave(here::here("results", "figure4.png"), figure4, dpi = 600, height = 9, width = 16)
+
+
+# ____Median split ====
+
+summary(lm(mean_absolute ~ condition * as.factor(above_median) + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * as.factor(above_median) * city + days_since_movein_s1, data = reg_s1_walkability))
+
+emmeans(lm(mean_absolute ~ condition * as.factor(above_median) + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ as.factor(above_median) | condition
+)
+
+emmeans(lm(mean_absolute ~ condition * as.factor(above_median) * city + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | as.factor(above_median) * city
+)
+
+reg_s1_walkability %>%
+  mutate(above_median = as.factor(above_median)) %>%
+  group_by(city, above_median, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = above_median, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~city) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "Walkability score above median of 21?",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+reg_s1_walkability %>%
+  mutate(above_median = as.factor(above_median)) %>%
+  group_by(above_median, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = above_median, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "Walkability score above median of 21?",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+# ___Without outliers & by transit score ====
+
+table(reg_s1_walkability$transit_score_bucket, useNA = "always")
+mean(reg_s1_walkability$transit_score, na.rm = T)
+table(reg_s1_walkability$city, reg_s1_walkability$transit_score_bucket, useNA = "always")
+reg_s1_walkability %>%
+  group_by(city) %>%
+  summarise(mean = mean(transit_score, na.rm = T))
+
+summary(lm(mean_absolute ~ condition * transit_score + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * transit_score * city + days_since_movein_s1, data = reg_s1_walkability))
+
+summary(lm(mean_absolute ~ condition * transit_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * transit_score_bucket2 * city + days_since_movein_s1, data = reg_s1_walkability))
+
+emmeans(lm(mean_absolute ~ condition * transit_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | transit_score_bucket2
+)
+emmeans(lm(mean_absolute ~ condition * transit_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ transit_score_bucket2 | condition
+)
+
+ggplot(
+  reg_s1_walkability,
+  aes(x = transit_score, y = mean_absolute, group = condition)
+) +
+  geom_line(aes(color = condition)) +
+  geom_point(aes(color = condition))
+
+reg_s1_walkability %>%
+  group_by(transit_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(transit_score_bucket2)) %>%
+  ggplot(data = ., aes(x = transit_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Looking at transit score & bus-taking behavior in yesterday's trips is not possible
+# since too few people took the bus
+
+# Looking at transit score & bus-taking behavior generally since last move:
+df_no_outliers %>%
+  mutate(transit_score_bucket2 = case_when(
+    transit_score_bucket == "Minimal Transit" ~ "Minimal Transit",
+    transit_score_bucket == "Some Transit" ~ "Some Transit",
+    TRUE ~ "NA"
+  )) %>%
+  dplyr::filter(!is.na(movingtransport_5)) %>%
+  dplyr::mutate(bus = factor(movingtransport_5,
+    labels = c("5", "3", "6", "1", "2", "4")
+  )) %>%
+  dplyr::mutate(bus = as.numeric(bus)) %>%
+  group_by(transit_score_bucket2, condition) %>%
+  summarise(mean_bus = mean(bus, na.rm = T)) %>%
+  filter(transit_score_bucket2 != "NA") %>%
+  ggplot(data = ., aes(x = transit_score_bucket2, y = mean_bus, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    x = "", y = "Average frequency of usage",
+    title = "Since you last moved, how often have you used the bus to reach a destination?",
+    subtitle = "1 (never) - 6 (every day)"
+  ) +
+  geom_text(aes(label = round(mean_bus, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+
+reg_s1_walkability %>%
+  group_by(move_from, transit_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(transit_score_bucket2)) %>%
+  ggplot(data = ., aes(x = transit_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~move_from) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+# ___Without outliers & by bike score ====
+
+table(reg_s1_walkability$bike_score_bucket, useNA = "always")
+mean(reg_s1_walkability$bike_score, na.rm = T)
+table(reg_s1_walkability$city, reg_s1_walkability$bike_score_bucket, useNA = "always")
+reg_s1_walkability %>%
+  group_by(city) %>%
+  summarise(mean = mean(bike_score, na.rm = T))
+
+summary(lm(mean_absolute ~ condition * bike_score + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * bike_score * city + days_since_movein_s1, data = reg_s1_walkability))
+
+summary(lm(mean_absolute ~ condition * bike_score_bucket + city + days_since_movein_s1, data = reg_s1_walkability))
+summary(lm(mean_absolute ~ condition * bike_score_bucket * city + days_since_movein_s1, data = reg_s1_walkability))
+
+emmeans(lm(mean_absolute ~ condition * bike_score_bucket + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | bike_score_bucket
+)
+emmeans(lm(mean_absolute ~ condition * bike_score_bucket + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ bike_score_bucket | condition
+)
+
+ggplot(
+  reg_s1_walkability,
+  aes(x = bike_score, y = mean_absolute, group = condition)
+) +
+  geom_line(aes(color = condition)) +
+  geom_point(aes(color = condition))
+
+reg_s1_walkability %>%
+  group_by(bike_score_bucket, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(bike_score_bucket)) %>%
+  ggplot(data = ., aes(x = bike_score_bucket, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+summary(lm(mean_absolute ~ condition * bike_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability))
+emmeans(lm(mean_absolute ~ condition * bike_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ condition | bike_score_bucket2
+)
+emmeans(lm(mean_absolute ~ condition * bike_score_bucket2 + city + days_since_movein_s1, data = reg_s1_walkability),
+  specs = pairwise ~ bike_score_bucket2 | condition
+)
+
+reg_s1_walkability %>%
+  group_by(bike_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(bike_score_bucket2)) %>%
+  ggplot(data = ., aes(x = bike_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Looking at bike score & biking behavior in yesterday's trips is not possible
+# since too few people biked
+
+# Looking at bike score & biking behavior generally since last move:
+df_no_outliers %>%
+  mutate(bike_score_bucket2 = if_else(bike_score_bucket == "Somewhat Bikeable", "Somewhat Bikeable", "Bikeable")) %>%
+  dplyr::filter(!is.na(movingtransport_2)) %>%
+  dplyr::mutate(bike = factor(movingtransport_2,
+    labels = c("5", "3", "6", "1", "2", "4")
+  )) %>%
+  dplyr::mutate(bike = as.numeric(bike)) %>%
+  group_by(bike_score_bucket2, condition) %>%
+  summarise(mean_bike = mean(bike, na.rm = T)) %>%
+  ggplot(data = ., aes(x = bike_score_bucket2, y = mean_bike, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    x = "", y = "Average frequency of usage",
+    title = "Since you last moved, how often have you biked to reach a destination?",
+    subtitle = "1 (never) - 6 (every day)"
+  ) +
+  geom_text(aes(label = round(mean_bike, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+
+reg_s1_walkability %>%
+  group_by(move_from, bike_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(bike_score_bucket2)) %>%
+  ggplot(data = ., aes(x = bike_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~move_from) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+reg_s1_walkability %>%
+  group_by(city, bike_score_bucket2, condition) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(bike_score_bucket2)) %>%
+  ggplot(data = ., aes(x = bike_score_bucket2, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  facet_wrap(~city) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+# Graphing for project report:
+graph_bikeability <- df_no_outliers
+graph_bikeability <- graph_bikeability %>%
+  mutate(
+    walkability_score_bucket2 = case_when(
+      walkability_score_bucket == "Very Car-Dependent" ~ "Very Car-Dependent",
+      walkability_score_bucket == "Car-Dependent" ~ "Car-Dependent",
+      TRUE ~ "Walkable"
+    ),
+    walkability_score_bucket2 = factor(walkability_score_bucket2,
+      levels = c(
+        "Very Car-Dependent", "Car-Dependent",
+        "Walkable"
+      )
+    ),
+    transit_score_bucket2 = case_when(
+      transit_score_bucket == "Minimal Transit" ~ "Minimal Transit",
+      transit_score_bucket == "Some Transit" ~ "Some Transit",
+      TRUE ~ "NA"
+    ),
+    bike_score_bucket2 = if_else(bike_score_bucket == "Somewhat Bikeable", "Somewhat Bikeable", "Bikeable")
+  )
+graph_bikeability$transit_score_bucket[is.na(graph_bikeability$transit_score)] <- NA
+graph_bikeability$transit_score_bucket2[graph_bikeability$transit_score_bucket2 == "NA"] <- NA
+
+graph_bikeability <- graph_bikeability %>%
+  filter(survey == 1) %>%
+  group_by(condition, bike_score_bucket2) %>%
+  dplyr::summarise(mean = mean(milesdriven_alone, na.rm = TRUE), sd = sd(milesdriven_alone, na.rm = TRUE), n = n()) %>%
+  dplyr::mutate(
+    se = sd / sqrt(n),
+    lower.ci = mean - qt(1 - (0.05 / 2), n - 1) * se,
+    upper.ci = mean + qt(1 - (0.05 / 2), n - 1) * se
+  )
+graph_bikeability$condition[graph_bikeability$condition == "box"] <- "Welcome Box condition"
+graph_bikeability$condition[graph_bikeability$condition == "control"] <- "Control condition"
+graph_bikeability$condition <- factor(graph_bikeability$condition, levels = c(
+  "Welcome Box condition",
+  "Control condition"
+))
+graph_bikeability$bike_score_bucket2 <- factor(graph_bikeability$bike_score_bucket2, levels = c(
+  "Somewhat Bikeable",
+  "Bikeable"
+))
+
+figure5 <-
+  graph_bikeability %>%
+  ggplot(aes(x = bike_score_bucket2, y = mean, fill = condition)) +
+  labs(
+    x = "",
+    y = "Average number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_col(stat = "identity", position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  geom_errorbar(
+    position = position_dodge(0.8), width = 0.2, color = "black",
+    aes(ymin = lower.ci, ymax = upper.ci)
+  ) +
+  geom_text(aes(label = round(mean, 2), y = 5),
+    vjust = 0, color = "white",
+    position = position_dodge(0.8), size = 6
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  theme_apa()
+
+ggsave(here::here("results", "figure5.png"), figure5, dpi = 600, height = 9, width = 13)
+
+
+# --- Transit graph (same pattern as figure4 / figure5) ---
+graph_transit <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(transit_score_bucket2 = case_when(
+    transit_score_bucket == "Minimal Transit" ~ "Minimal Transit",
+    transit_score_bucket == "Some Transit" ~ "Some Transit",
+    TRUE ~ NA_character_
+  )) %>%
+  filter(!is.na(transit_score_bucket2)) %>%
+  group_by(condition, transit_score_bucket2) %>%
+  dplyr::summarise(
+    mean = mean(milesdriven_alone, na.rm = TRUE),
+    sd = sd(milesdriven_alone, na.rm = TRUE), n = n()
+  ) %>%
+  dplyr::mutate(
+    se = sd / sqrt(n),
+    lower.ci = mean - qt(1 - (0.05 / 2), n - 1) * se,
+    upper.ci = mean + qt(1 - (0.05 / 2), n - 1) * se
+  )
+graph_transit$condition[graph_transit$condition == "box"] <- "Welcome Box condition"
+graph_transit$condition[graph_transit$condition == "control"] <- "Control condition"
+graph_transit$condition <- factor(graph_transit$condition,
+  levels = c("Welcome Box condition", "Control condition")
+)
+
+figure_transit <-
+  graph_transit %>%
+  ggplot(aes(x = transit_score_bucket2, y = mean, fill = condition)) +
+  geom_col(position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  geom_errorbar(
+    position = position_dodge(0.8), width = 0.2, color = "black",
+    aes(ymin = lower.ci, ymax = upper.ci)
+  ) +
+  geom_text(aes(label = round(mean, 2), y = 5),
+    vjust = 0, color = "white",
+    position = position_dodge(0.8), size = 6
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05)))
+
+# --- Merge the three into one figure ---
+# (the "&" at the end applies to all three panels)
+shared_y <- "Mean Miles Driven Alone (Past 7 Days)"
+neighborhood_limits <- range(
+  0, graph_walkability$lower.ci, graph_walkability$upper.ci,
+  graph_transit$lower.ci, graph_transit$upper.ci,
+  graph_bikeability$lower.ci, graph_bikeability$upper.ci,
+  na.rm = TRUE
+)
+
+figure_neighborhood <-
+  (figure4 + labs(title = "A. Walkability", x = NULL, y = shared_y, caption = NULL, fill = "Condition")) /
+    (figure_transit + labs(title = "B. Transit Score", x = NULL, y = shared_y, caption = NULL, fill = "Condition")) /
+    (figure5 + labs(title = "C. Bikeability", x = NULL, y = shared_y, caption = NULL, fill = "Condition")) +
+    plot_layout(guides = "collect") +
+    plot_annotation(
+      caption = expression(atop(
+        "Note. Error bars: 95 per cent confidence intervals; outliers removed.",
+        paste("* ", italic(p), " < .05 for adjusted box–control contrasts; none significant.")
+      )),
+      theme = theme(plot.caption = element_text(size = 15, hjust = 0))
+    ) &
+    theme_apa() &
+    coord_cartesian(ylim = neighborhood_limits)
+```
+
+```{r figure-neighborhood-report, fig.width=12, fig.height=20, out.width="100%"}
+figure_neighborhood # show it
+
+ggsave(here::here("results", "figure_neighborhood.png"), figure_neighborhood, dpi = 300, width = 12, height = 20)
+```
+
+```{r}
+# ___Without outliers & by demographics ====
+
+# Gender (no effect)
+reg_s1_gender <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  filter(gender == "Female" | gender == "Male") %>%
+  group_by(id, gender) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition * gender + city + days_since_movein_s1, data = reg_s1_gender))
+emmeans(lm(mean_percent ~ condition * gender + city + days_since_movein_s1, data = reg_s1_gender),
+  specs = pairwise ~ gender | condition
+)
+
+summary(lm(mean_absolute ~ condition + gender + city + days_since_movein_s1, data = reg_s1_gender)) #***
+summary(lm(mean_absolute ~ condition * gender + city + days_since_movein_s1, data = reg_s1_gender)) #***
+emmeans(lm(mean_absolute ~ condition * gender + city + days_since_movein_s1, data = reg_s1_gender),
+  specs = pairwise ~ gender | condition
+)
+
+reg_s1_gender %>%
+  group_by(condition, gender) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute, fill = gender)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Age
+reg_s1_age <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(id) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1],
+    age = age
+  ) %>%
+  filter(!is.na(age)) # 227
+
+summary(lm(mean_percent ~ condition * age + city + days_since_movein_s1, data = reg_s1_age))
+
+summary(lm(mean_absolute ~ condition * age + city + days_since_movein_s1, data = reg_s1_age)) #***
+summary(lm(mean_absolute ~ condition * age * city + days_since_movein_s1, data = reg_s1_age))
+
+reg_s1_age %>%
+  group_by(age) %>%
+  summarise(mean = mean(mean_absolute)) %>%
+  ggplot(data = ., aes(x = age, y = mean, group = 1)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average number of miles driven alone in the last 7 days",
+    y = "Average number of miles driven alone"
+  )
+
+# Ethnicity (no effect)
+reg_s1_eth <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(white = if_else(ethnicity == "White", "White", "Other")) %>%
+  group_by(id, white) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition * white + city + days_since_movein_s1, data = reg_s1_eth))
+
+summary(lm(mean_absolute ~ condition * white + city + days_since_movein_s1, data = reg_s1_eth))
+summary(lm(mean_absolute ~ condition * white * city + days_since_movein_s1, data = reg_s1_eth))
+emmeans(lm(mean_absolute ~ condition * white + city + days_since_movein_s1, data = reg_s1_eth),
+  specs = pairwise ~ white | condition
+)
+
+# Education
+reg_s1_edu <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(edu = if_else(edu == "Some graduate/professional school" | edu == "A graduate/professional degree",
+    "Graduate/professional school", edu
+  )) %>%
+  mutate(edu = if_else(edu == "Graduate/professional school" | edu == "Bachelor's degree", edu,
+    "Less than Bachelor"
+  )) %>%
+  group_by(id, edu) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu))
+emmeans(lm(mean_percent ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu),
+  specs = pairwise ~ edu | condition
+)
+emmeans(lm(mean_percent ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu),
+  specs = pairwise ~ condition | edu
+)
+
+reg_s1_edu %>%
+  group_by(condition, edu) %>%
+  summarise(mean_percent = mean(mean_percent, na.rm = T)) %>%
+  filter(!is.na(edu)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_percent, fill = edu)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey, cahDarkBlue)) +
+  labs(
+    title = "Percentage of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Percent of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = paste(round(mean_percent, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+summary(lm(mean_absolute ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu))
+summary(lm(mean_absolute ~ condition * edu * city + days_since_movein_s1, data = reg_s1_edu))
+emmeans(lm(mean_absolute ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu),
+  specs = pairwise ~ edu | condition
+)
+emmeans(lm(mean_absolute ~ condition * edu + city + days_since_movein_s1, data = reg_s1_edu),
+  specs = pairwise ~ condition | edu
+)
+
+reg_s1_edu %>%
+  group_by(condition, edu) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(edu)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute, fill = edu)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey, cahDarkBlue)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = (round(mean_absolute, 2))),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+# Work. Only 15 students in the sample. Majority are employed full-time
+
+# Household size
+reg_s1_hh <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  group_by(id) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1],
+    household_numeric = household_numeric,
+    hh = household
+  )
+
+summary(lm(mean_percent ~ condition * household_numeric + city + days_since_movein_s1, data = reg_s1_hh))
+
+summary(lm(mean_absolute ~ condition * household_numeric + city + days_since_movein_s1, data = reg_s1_hh)) #***
+summary(lm(mean_absolute ~ condition * household_numeric * city + days_since_movein_s1, data = reg_s1_hh))
+
+summary(lm(mean_absolute ~ condition * hh + city + days_since_movein_s1, data = reg_s1_hh)) #***
+summary(lm(mean_absolute ~ condition + hh + city + days_since_movein_s1, data = reg_s1_hh)) #***
+
+# Income
+reg_s1_income <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(income = if_else(income == "$100,000 - $149,999" | income == "$150,000 or more",
+    "$100,000 or more", income
+  )) %>%
+  mutate(income = if_else(income == "$10,000 - $19,999" | income == "$20,000 - $29,999" |
+    income == "$29,999 $30,000" | income == "$30,000 - $39,999" |
+    income == "$40,000 - $49,999" | income == "$50,000 - $59,999" |
+    income == "Less than $10,000",
+  "Less than $60,000", income
+  )) %>%
+  mutate(income = if_else(income == "$100,000 or more" | income == "Less than $60,000",
+    income, "$60,000 - $100,000"
+  )) %>%
+  group_by(id, income) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T),
+    condition = condition,
+    city = area,
+    days_since_movein_s1 = days_since_movein_s1[survey == 1]
+  )
+
+summary(lm(mean_percent ~ condition * income + city + days_since_movein_s1, data = reg_s1_income))
+emmeans(lm(mean_percent ~ condition * income + city + days_since_movein_s1, data = reg_s1_income),
+  specs = pairwise ~ income | condition
+)
+
+summary(lm(mean_absolute ~ condition * income + city + days_since_movein_s1, data = reg_s1_income))
+summary(lm(mean_absolute ~ condition * income * city + days_since_movein_s1, data = reg_s1_income))
+emmeans(lm(mean_absolute ~ condition * income + city + days_since_movein_s1, data = reg_s1_income),
+  specs = pairwise ~ income | condition
+)
+emmeans(lm(mean_absolute ~ condition * income + city + days_since_movein_s1, data = reg_s1_income),
+  specs = pairwise ~ condition | income
+)
+
+reg_s1_income %>%
+  group_by(condition, income) %>%
+  summarise(mean_absolute = mean(mean_absolute, na.rm = T)) %>%
+  filter(!is.na(income)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute, fill = income)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey, cahDarkBlue)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = (round(mean_absolute, 2))),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+
+# ___Without outliers & by time since moved ====
+
+reg_s1_time <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(days_since_movein_s1 = as.numeric(days_since_movein_s1)) %>%
+  mutate(weeks = case_when(
+    days_since_movein_s1 > 140 ~ "21 or more weeks",
+    days_since_movein_s1 > 133 ~ "20",
+    days_since_movein_s1 > 126 ~ "19",
+    days_since_movein_s1 > 119 ~ "18",
+    days_since_movein_s1 > 112 ~ "17",
+    days_since_movein_s1 > 105 ~ "16",
+    days_since_movein_s1 > 98 ~ "15",
+    days_since_movein_s1 > 91 ~ "14",
+    days_since_movein_s1 > 84 ~ "13",
+    days_since_movein_s1 > 77 ~ "12",
+    days_since_movein_s1 > 70 ~ "11",
+    days_since_movein_s1 > 63 ~ "10",
+    days_since_movein_s1 > 63 ~ "10",
+    days_since_movein_s1 > 56 ~ "9",
+    days_since_movein_s1 > 49 ~ "8",
+    days_since_movein_s1 > 42 ~ "7",
+    days_since_movein_s1 > 35 ~ "6",
+    days_since_movein_s1 > 28 ~ "5",
+    days_since_movein_s1 > 21 ~ "4",
+    days_since_movein_s1 > 14 ~ "3",
+    days_since_movein_s1 > 7 ~ "2",
+    TRUE ~ "1"
+  ))
+
+reg_s1_time %>%
+  group_by(condition, weeks) %>%
+  summarise(
+    mean_percent = mean(percentalonedrives_1, na.rm = T),
+    mean_absolute = mean(milesdriven_alone, na.rm = T)
+  ) %>%
+  mutate(weeks = factor(weeks, levels = (c(
+    "1", "2", "3", "4", "5", "6", "7",
+    "8", "9", "10", "11", "12", "13",
+    "14", "15", "16", "17", "18", "19",
+    "20", "21 or more weeks"
+  )))) %>%
+  ggplot(data = ., aes(x = weeks, y = mean_absolute, group = condition)) +
+  geom_line(aes(linetype = condition)) +
+  geom_point() +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "Number of weeks since the move",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  )
+
+summary(lm(milesdriven_alone ~ condition * as.numeric(weeks), data = reg_s1_time))
+
+
+# ___Without outliers & by pre/post reminder ====
+
+reg_s1_prepost_reminder <- df_no_outliers %>%
+  filter(survey == 1) %>%
+  mutate(reminder = case_when(
+    startdate > "2022-09-01" ~ "2nd reminder",
+    startdate > "2022-08-03" ~ "1st reminder",
+    TRUE ~ "No reminder"
+  ))
+
+summary(lm(milesdriven_alone ~ condition * reminder + area, data = reg_s1_prepost_reminder))
+summary(lm(milesdriven_alone ~ condition * reminder * area, data = reg_s1_prepost_reminder))
+
+emmeans(lm(milesdriven ~ condition * reminder + area, data = reg_s1_prepost_reminder),
+  specs = pairwise ~ condition | reminder
+)
+emmeans(lm(milesdriven_alone ~ condition * reminder + area, data = reg_s1_prepost_reminder),
+  specs = pairwise ~ condition | reminder
+)
+
+reg_s1_prepost_reminder %>%
+  group_by(reminder, condition) %>%
+  summarise(mean_absolute = mean(milesdriven_alone, na.rm = T)) %>%
+  ggplot(data = ., aes(x = reminder, y = mean_absolute, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahOrange, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "Post intervention", x = "",
+    y = "Number of miles driven alone",
+    caption = "Outliers removed"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+```
+
+
+
+```{r}
+# _Other ====
+```
+
+
+
+```{r}
+# Does the response rate depend on how long ago the person moved?
+r1 <- glm(response_s1 ~ days_since_movein_s1 + condition, data = df, family = "binomial")
+summary(r1)
+exp(coef(r1))
+
+r2 <- glm(response_s1 ~ condition, data = df, family = "binomial")
+summary(r2)
+exp(coef(r2))
+
+# Distance of travel by mode & condition
+trip_details %>%
+  rename(
+    distance = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  left_join(., df %>% select(id, condition), by = "id") %>%
+  distinct() %>%
+  filter(distance < 200) %>%
+  group_by(condition.x, mode) %>%
+  summarise(
+    mean_distance = mean(distance, na.rm = T),
+    median_distance = median(distance, na.rm = T)
+  ) %>%
+  rename(condition = condition.x) %>%
+  ggplot(data = ., aes(x = mode, y = mean_distance, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  labs(x = "", y = "Average distance (in mi)", title = "Distance of travel by mode") +
+  geom_text(aes(label = round(mean_distance, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+```
+
+
+
+```{r}
+# __Yesterday's trips: Mode & Condition ====
+```
+
+
+
+```{r}
+# Miles travelled
+trip_details %>%
+  rename(miles = `tripdetails#3_1_1`) %>%
+  group_by(id, condition) %>%
+  summarise(total_miles = sum(miles)) %>% # total miles yesterday for each person
+  ungroup() %>%
+  group_by(condition) %>%
+  summarise(mean_miles = mean(total_miles, na.rm = T)) %>%
+  ggplot(., aes(condition, mean_miles)) +
+  geom_bar(stat = "identity", fill = cahDarkBlue) +
+  geom_text(aes(label = (round(mean_miles, 1))), vjust = -0.3, size = 6) +
+  labs(
+    x = "", y = "Average number of miles", title = "Average number of miles travelled yesterday",
+    subtitle = "Per person"
+  ) +
+  theme_classic()
+
+trip_details %>%
+  rename(miles = `tripdetails#3_1_1`) %>%
+  group_by(id, condition) %>%
+  summarise(total_miles = sum(miles)) %>% # total miles yesterday for each person
+  lm(total_miles ~ condition, data = .) %>%
+  summary(.)
+
+# VMT travelled
+trip_details %>%
+  filter(id %in% df_no_outliers$id) %>%
+  rename(miles = `tripdetails#3_1_1`) %>%
+  mutate(drove = ifelse(`tripdetails#2_1` == "Drove (alone)" |
+    `tripdetails#2_1` == "Carpooled (with a member of my household)" |
+    `tripdetails#2_1` == "Carpooled (with someone outside of my household)",
+  "VMT", "Non-VMT"
+  )) %>%
+  group_by(id, condition, previous_day_of_wk_response, drove) %>%
+  summarise(vmt = sum(miles)) %>% # total miles yesterday for each person
+  ungroup() %>%
+  filter(drove == "VMT") %>%
+  group_by(condition, previous_day_of_wk_response) %>%
+  summarise(mean_vmt = mean(vmt, na.rm = T))
+
+# Miles travelled by mode
+trip_details %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id, condition, mode) %>%
+  summarise(total_miles = sum(miles)) %>% # total miles yesterday for each person & mode
+  group_by(condition, mode) %>%
+  summarise(mean_miles = mean(total_miles, na.rm = T)) %>%
+  ggplot(., aes(reorder(mode, -mean_miles), mean_miles, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahOrange)) +
+  labs(
+    title = "Average number of miles travelled yesterday",
+    subtitle = "By people who travlelled using that mode", x = "",
+    y = "Average numer of miles"
+  ) +
+  geom_text(aes(label = (round(mean_miles, 2))),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+# Percent of miles travelled sustainably
+trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id) %>%
+  mutate(total_miles = sum(miles)) %>%
+  group_by(id, Mode) %>%
+  mutate(total_miles_sus = sum(miles)) %>%
+  ungroup() %>%
+  filter(Mode == "Sustainable") %>%
+  group_by(id) %>%
+  filter(row_number() == 1) %>%
+  mutate(perc_sustainable = total_miles_sus / total_miles) %>%
+  group_by(condition) %>%
+  summarise(mean = mean(perc_sustainable)) %>%
+  ggplot(., aes(condition, mean)) +
+  geom_bar(stat = "identity", fill = cahDarkBlue) +
+  geom_text(aes(label = (round(mean, 2))), vjust = -0.3, size = 6) +
+  labs(
+    title = "Percentage of miles travelled sustainably yesterday",
+    y = "Percentage of miles travelled sustainably"
+  )
+
+trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id) %>%
+  mutate(total_miles = sum(miles)) %>%
+  group_by(id, Mode) %>%
+  mutate(total_miles_sus = sum(miles)) %>%
+  ungroup() %>%
+  filter(Mode == "Sustainable") %>%
+  group_by(id) %>%
+  filter(row_number() == 1) %>%
+  mutate(perc_sustainable = total_miles_sus / total_miles) %>%
+  {
+    t.test(perc_sustainable ~ condition, data = .)
+  }
+
+# Miles travelled sustainably
+trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id, condition, Mode) %>%
+  summarise(total_miles = sum(miles)) %>% # total miles yesterday for each person & mode
+  group_by(condition, Mode) %>%
+  summarise(mean_miles = mean(total_miles, na.rm = T)) %>%
+  ggplot(., aes(Mode, mean_miles, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahOrange)) +
+  labs(
+    title = "Average number of miles travelled yesterday",
+    subtitle = "By people who travlelled using that mode", x = "",
+    y = "Average numer of miles"
+  ) +
+  geom_text(aes(label = (round(mean_miles, 2))),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+
+reg <- trip_details %>%
+  mutate(Mode = if_else(`tripdetails#2_1` == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id, condition, Mode) %>%
+  summarise(total_miles = sum(miles)) # total miles yesterday for each person & mode
+
+lm(total_miles ~ condition * Mode, data = reg) %>% summary(.)
+emmeans(lm(total_miles ~ condition * Mode, data = reg), specs = pairwise ~ condition * Mode)
+
+# Transportation mode of yesterday's trips (%)
+trip_details %>%
+  rename(transport_mode = `tripdetails#2_1`) %>%
+  mutate(Mode = if_else(transport_mode == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+  filter(condition == "box") %>%
+  count(Mode) %>%
+  mutate(total = sum(n), perc = n / total, condition = "box") %>%
+  rbind(., trip_details %>%
+    rename(transport_mode = `tripdetails#2_1`) %>%
+    mutate(Mode = if_else(transport_mode == "Drove (alone)", "Non-sustainable", "Sustainable")) %>%
+    filter(condition == "control") %>%
+    count(Mode) %>%
+    mutate(total = sum(n), perc = n / total, condition = "control")) %>%
+  ggplot(., aes(reorder(Mode, -perc), perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahOrange)) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips") +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")),
+    vjust = -0.3, size = 6,
+    position = position_dodge(0.9)
+  ) +
+  scale_y_continuous(labels = scales::percent)
+
+trip_details %>%
+  rename(transport_mode = `tripdetails#2_1`) %>%
+  filter(condition == "box") %>%
+  count(transport_mode) %>%
+  mutate(total = sum(n), perc = n / total, condition = "box") %>%
+  rbind(., trip_details %>%
+    rename(transport_mode = `tripdetails#2_1`) %>%
+    filter(condition == "control") %>%
+    count(transport_mode) %>%
+    mutate(total = sum(n), perc = n / total, condition = "control")) %>%
+  ggplot(., aes(reorder(transport_mode, -perc), perc, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahOrange)) +
+  labs(x = "", y = "Percent of trips", title = "Transportation mode of yesterday's trips") +
+  geom_text(aes(label = paste0(round(perc * 100, 1), "%")),
+    vjust = -0.3, size = 6,
+    position = position_dodge(0.9), size = 3.5
+  ) +
+  scale_y_continuous(labels = scales::percent)
+
+# Number of trips by mode
+trip_details %>%
+  rename(
+    miles = `tripdetails#3_1_1`,
+    mode = `tripdetails#2_1`
+  ) %>%
+  group_by(id, condition, mode) %>%
+  summarise(total_trips = length(mode)) %>% # total trips yesterday for each person & mode
+  group_by(condition, mode) %>%
+  summarise(mean_trips = mean(total_trips, na.rm = T)) %>%
+  filter(mode != "Other") %>%
+  ggplot(., aes(reorder(mode, -mean_trips), mean_trips, fill = condition)) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahDarkBlue, cahOrange)) +
+  labs(
+    title = "Average number of trips yesterday",
+    subtitle = "By people who travlelled using that mode", x = "",
+    y = "Average numer of trips",
+    caption = "Excluding 'other' trips"
+  ) +
+  geom_text(aes(label = (round(mean_trips, 2))),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  )
+```
+
+
+
+```{r}
+# SURVEY 1 & 6: H1: WELCOME BOX vs. CONTROL ====
+```
+
+
+
+```{r}
+df1_6 <- df1 %>%
+  filter(id %in% df6_combined$id) %>%
+  mutate(recipientemail = as.character(recipientemail)) %>%
+  bind_rows(., df6_combined %>% mutate(recipientemail = as.character(recipientemail)))
+```
+
+
+
+```{r}
+# _Analysis (OLS + T-test + Graph) ====
+```
+
+
+
+```{r}
+df1_6 %>%
+  group_by(survey, condition) %>%
+  summarise(mean_absolute = mean(milesdriven_alone, na.rm = T)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_absolute, fill = as.factor(survey))) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  labs(
+    title = "Average number of miles driven alone in the past 7 days",
+    subtitle = "S1 & S6 participants; n = 67", x = "",
+    y = "Number of miles driven alone"
+  ) +
+  geom_text(aes(label = round(mean_absolute, 2)),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+df1_6 %>%
+  group_by(survey, condition) %>%
+  summarise(mean_percent = mean(percentalonedrives_1, na.rm = T)) %>%
+  ggplot(data = ., aes(x = condition, y = mean_percent, fill = as.factor(survey))) +
+  geom_bar(stat = "identity", position = position_dodge()) +
+  scale_fill_manual(values = c(cahMedBlue, cahGrey)) +
+  labs(
+    title = "Average percentage of miles driven alone in the past 7 days",
+    subtitle = "S1 & S6 participants; n = 67", x = "",
+    y = "Percentage of miles driven alone"
+  ) +
+  geom_text(aes(label = paste(round(mean_percent, 2), "%")),
+    vjust = 1.6, color = "white",
+    position = position_dodge(0.9), size = 6
+  ) +
+  theme_classic()
+
+
+summary(lm(percentalonedrives_1 ~ condition * as.factor(survey) + area, data = df1_6))
+emmeans(lm(percentalonedrives_1 ~ condition * as.factor(survey) + area, data = df1_6),
+  specs = pairwise ~ condition | as.factor(survey)
+)
+emmeans(lm(percentalonedrives_1 ~ condition * as.factor(survey) + area, data = df1_6),
+  specs = pairwise ~ as.factor(survey) | condition
+)
+
+summary(lm(milesdriven_alone ~ condition * as.factor(survey) + area, data = df1_6))
+emmeans(lm(milesdriven_alone ~ condition * as.factor(survey) + area, data = df1_6),
+  specs = pairwise ~ condition | as.factor(survey)
+)
+emmeans(lm(milesdriven_alone ~ condition * as.factor(survey) + area, data = df1_6),
+  specs = pairwise ~ as.factor(survey) | condition
+)
+```
+
+```{r}
+# n by walkability and arm (Survey 1, outlier-excluded)
+table(reg_s1_walkability$walkability_score_bucket2, reg_s1_walkability$condition)
+```
+
