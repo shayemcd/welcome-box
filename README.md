@@ -4,7 +4,7 @@ This repository contains analysis code, data and intervention materials for
 the manuscript *Relocation and the Re-Formation of Car Dependence: Field
 Evidence from New Movers*.
 
-The [preregistered field experiment](https://osf.io/dsknc/) compared a
+The [preregistered field experiment ](https://osf.io/dsknc/overview?view_only=46fd0e3d9f5944b5bff6783a991d539b)compared a
 travel welcome box with a survey postcard among recent movers in Carrboro,
 Orange County and Raleigh, North Carolina. The box combined local travel and
 library information, a personalised route, practical travel tips, a bicycle
@@ -71,18 +71,3 @@ insight 1.7.0 and ggplot2 4.0.5. If `easystats` fails to load because of an
 older dependency, update those packages with
 `install.packages(c("datawizard", "insight", "ggplot2"))`. There is no package
 lockfile, so results may vary slightly with package versions.
-
-## Citation and licenses
-
-**Software:** Bartmann, N., Hopkins, S.-A., Gavin, L., Guruprasad, S., &
-Sherlock, J. (2026). *Relocation and the Re-Formation of Car Dependence:
-Analysis Code* (Version v1.0.1) [Computer software]. Zenodo.
-https://doi.org/10.5281/zenodo.25106837
-
-The DOI identifies the v1.0.1 software release; materials added after that
-release are not included in that archived version.
-
-See [CITATION.cff](CITATION.cff) for software citation metadata. Original code
-is available under the [MIT License](LICENSE); original data, results, figures
-and documentation are available under [CC BY 4.0](LICENSE-DATA.md), subject
-to the third-party rights described there.

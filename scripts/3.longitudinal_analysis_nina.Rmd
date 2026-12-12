@@ -1006,10 +1006,13 @@ figure_survey_trend <- reg_mixed %>%
   geom_errorbar(aes(ymin = mean_miles - interval, ymax = mean_miles + interval), width = .1) +
   geom_line() +
   geom_point() +
-  scale_color_manual(values = c(cahDarkOrange, cahDarkBlue)) +
+  scale_color_manual(
+    name = "Condition",
+    values = c("box" = cahDarkOrange, "control" = cahDarkBlue),
+    labels = c("box" = "Welcome Box condition", "control" = "Control condition")
+  ) +
   labs(
-    x = "Survey", y = "Miles driven alone (past 7 days)",
-    caption = "95 per cent CI; Only including respondents who answered at least 2 surveys"
+    x = "Survey", y = "Miles driven alone (past 7 days)"
   ) +
   theme(plot.margin = margin(12, 12, 12, 24))
 
