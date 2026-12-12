@@ -1,6 +1,5 @@
 ---
 title: "Fresh Starts Effect"
-author: "Nina Bartmann"
 output:
   html_document:
     toc: yes
@@ -16,7 +15,7 @@ knitr::opts_chunk$set(warning = FALSE, message = FALSE, error = FALSE, fig.width
 ```
 
 ```{r}
-here::i_am("scripts/2.survey1_and_6_analysis_nina.Rmd")
+here::i_am("scripts/2.survey1_and_6_analysis.Rmd")
 ```
 
 ## Manuscript-aligned estimates

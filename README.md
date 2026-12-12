@@ -61,8 +61,8 @@ From the project root:
 ```sh
 mkdir -p results
 WELCOME_BOX_OUTPUT="$PWD/results" Rscript scripts/4.ci_effectsizes_selection_power.R
-Rscript -e 'rmarkdown::render("scripts/2.survey1_and_6_analysis_nina.Rmd", envir = new.env())'
-Rscript -e 'rmarkdown::render("scripts/3.longitudinal_analysis_nina.Rmd", envir = new.env())'
+Rscript -e 'rmarkdown::render("scripts/2.survey1_and_6_analysis.Rmd", envir = new.env())'
+Rscript -e 'rmarkdown::render("scripts/3.longitudinal_analysis.Rmd", envir = new.env())'
 ```
 
 These commands overwrite analysis outputs, reports and generated figures.
