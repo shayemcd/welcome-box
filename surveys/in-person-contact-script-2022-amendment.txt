@@ -1,0 +1,32 @@
+Historical adaptation of the November 4, 2022 protocol amendment, PDF page 39.
+This is not a verified fielded script. The Survey 6 drawing amount was changed
+to the confirmed $39 cap; see README.md for details.
+
+In-person Contact Script (Surveys 1, 4 and 6 if not completed via email)
+
+Hi, my name is [name] and I am a volunteer with [the Town of Carrboro/Orange County/the City of
+Durham/CommuteSmart Raleigh]. We are looking to gather feedback about our transportation system
+from people who have recently moved to a new address. We would like to invite you to participate
+because you were identified in information purchased by [city | county] staff from InfoUSA.com as
+having moved recently to your current location.
+
+You may remember receiving a [Welcome Box | postcard] from [the Town of Carrboro/Orange
+County/the City of Durham/CommuteSmart Raleigh]. As part of a pilot program, we’d like to ask you
+some questions as follow-up.
+
+The survey should take around five minutes. For completing today’s survey, [Survey 1: you will receive
+a $10 Amazon giftcard | Survey 4: you can enter a drawing for a $39 Amazon giftcard | Survey 6: you
+can enter a drawing for a $39 gift card]. Would you be interested in answering a few questions? [Yes | No]
+
+[If No]: “Thank you for your time!”
+
+[If Yes]: We plan to collect survey data at six total time points including today. Surveys after today will
+be sent to you by email. We would follow up in-person for a subset of the surveys only if you do not
+complete them via email and if you agree to allow us to follow up in-person. Is it alright if we follow up
+with you again in the next few months? [Yes | No]
+
+Here is a copy of the consent form for the survey. Would you prefer to provide your answers on this
+iPad or would you rather I record them?
+
+[If using the iPad is preferred, volunteer will hand participant the iPad with Qualtrics survey open. If
+verbal is preferred, volunteer will read consent and survey and record responses on the iPad.]

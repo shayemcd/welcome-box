@@ -8,7 +8,7 @@ local({
   if (!file.exists(script)) script <- gsub("~+~", " ", script, fixed = TRUE)
   old_dir <- setwd(dirname(dirname(normalizePath(script, mustWork = TRUE))))
   on.exit(setwd(old_dir))
-  here::i_am("scripts/pseudonymize_emails.R", uuid = "e8783e06-9cd0-46fa-aeaf-5f406f314167")
+  here::i_am("scripts/1.pseudonymize_emails.R", uuid = "e8783e06-9cd0-46fa-aeaf-5f406f314167")
 })
 
 input_dir <- here::here("data", "raw-unhashed")
