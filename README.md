@@ -18,8 +18,7 @@ for recent movers in North Carolina. The study was
 - `data/qualitative/`: qualitative study records.
 
 Replication requires `survey1_and_6_analysis.RData` and `surveys1-6.RData`.
-The original
-raw-to-analysis-data processing requires missing auxiliary data and cannot
+The original raw-to-analysis-data processing requires missing auxiliary data and cannot
 currently be reproduced from the raw exports alone.
 
 ## Reproduce the analysis
@@ -52,8 +51,12 @@ slightly with package versions.
 
 ## Citation and licenses
 
-Please cite this project using [CITATION.cff](CITATION.cff); a Zenodo DOI
-will be added after deposit. Original code is available under the
-[MIT License](LICENSE). Original data, results, figures and documentation
-are available under [CC BY 4.0](LICENSE-DATA.md), subject to third-party
-rights described there.
+**Software:** Bartmann, N., Hopkins, S.-A., Gavin, L., Guruprasad, S., &
+Sherlock, J. (2026). *Relocation and the Re-Formation of Car Dependence:
+Analysis Code* (Version v1.0.1) [Computer software]. Zenodo.
+https://doi.org/10.5281/zenodo.25106837
+
+See [CITATION.cff](CITATION.cff) for software citation metadata. Original code
+is available under the [MIT License](LICENSE); original data, results, figures
+and documentation are available under [CC BY 4.0](LICENSE-DATA.md), subject
+to the third-party rights described there.

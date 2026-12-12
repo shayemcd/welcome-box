@@ -2,6 +2,9 @@ cff-version: 1.2.0
 message: "If you use this project, please cite it using the metadata below."
 type: software
 title: "Relocation and the Re-Formation of Car Dependence: Analysis Code"
+doi: 10.5281/zenodo.25106837
+version: v1.0.1
+date-released: "2026-12-11"
 authors:
   - family-names: Bartmann
     given-names: Nina
